@@ -13,10 +13,10 @@ recall sql "select ..."     read-only
 ## How it stays up to date
 
 ```text
-mux watch | recall follow
+agent-stops | recall follow
 ```
 
-Each time an agent stops, `mux watch` prints its name and its session, with a tab between them. `recall follow` indexes the new lines of that session. Anything that prints the same lines can feed it.
+Each time an agent stops, `agent-stops` prints its name and its session, with a tab between them. `recall follow` indexes the new lines of that session. Anything that prints the same lines can feed it.
 
 An agent that runs outside Rex and Herdr is indexed at the next start of the service, or with `recall save`.
 

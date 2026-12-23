@@ -5,7 +5,7 @@
   recall read SESSION LINE   the conversation around a line
   recall sql "select ..."    anything else, read-only
   recall save [AGENT [ID]]   index new lines: of all agents, one agent or one session
-  recall follow              save for each "agent<TAB>session" line on stdin, such as from `mux watch`
+  recall follow              save for each "agent<TAB>session" line on stdin, such as from `agent-stops`
   recall where [FOLDER]      the store that keeps the sessions of a folder (see stores.py)
 
 search ranks what the user said first. It leaves out tool output: add --who tool.
