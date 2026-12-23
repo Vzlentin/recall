@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Installs or restarts the service that runs `agent-stops | recall follow`. Run ../setup first, it links both.
+set -euo pipefail
+
+bin="$HOME/.local/bin"
+
+die() {
+    printf 'recall/service: %s\n' "$1" >&2
+    exit 1
+}
+
+for command in agent-stops recall; do
+    [ -x "$bin/$command" ] || die "$bin/$command is missing, run setup first"
+done
+# The folder of this python3 stays in the PATH of the service, and a virtualenv does not live that long.
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11) or sys.prefix != sys.base_prefix)' ||
+    die "python3 must be 3.11 or later, and not from a virtualenv"
+
+# A service starts with an almost empty PATH, so it gets the folders of the tools that it runs.
+path="$bin"
+for tool in bash python3 rex herdr direnv ssh; do
+    if found=$(command -v "$tool"); then
+        path="$path:$(dirname "$found")"
+    fi
+done
+path="$path:/usr/bin:/bin"
+
+# recall refuses a bad store, or a server without direnv. Better here than in the log of the service.
+env -i HOME="$HOME" PATH="$path" "$bin/recall" where / >/dev/null
+
+mkdir -p -m 700 "$HOME/.local/state/recall"
+
+if [ "$(uname)" = Darwin ]; then
+    label=local.recall
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    mkdir -p "$HOME/Library/LaunchAgents"
+    cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>agent-stops | recall follow</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>$path</string></dict>
+  <key>KeepAlive</key><true/>
+  <key>RunAtLoad</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardErrorPath</key><string>$HOME/.local/state/recall/service.log</string>
+</dict>
+</plist>
+PLIST
+    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    # launchd needs a moment to forget the old one.
+    for _ in 1 2 3 4 5; do
+        launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null && break
+        sleep 1
+    done
+    launchctl print "gui/$(id -u)/$label" >/dev/null
+else
+    mkdir -p "$HOME/.config/systemd/user"
+    cat > "$HOME/.config/systemd/user/recall.service" <<UNIT
+[Unit]
+Description=recall: index each agent session when its agent stops
+
+[Service]
+Environment="PATH=$path"
+ExecStart=/bin/bash -c 'agent-stops | recall follow'
+Restart=always
+RestartSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target
+UNIT
+    systemctl --user daemon-reload
+    systemctl --user enable --quiet recall
+    systemctl --user restart recall
+fi
+echo "started the recall service"

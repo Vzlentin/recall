@@ -18,6 +18,15 @@ agent-stops | recall follow
 
 Each time an agent stops, `agent-stops` prints its name and its session, with a tab between them. `recall follow` indexes the new lines of that session. Anything that prints the same lines can feed it.
 
+Run `setup`, then `recall/service`. It installs that pipe as a service, with launchd or systemd, and restarts it when you run it again. On Linux the service stops when you log out, unless you run `loginctl enable-linger`. A server that only receives sessions doesn't need the service.
+
+To remove it:
+
+```sh
+launchctl bootout gui/$(id -u)/local.recall; rm ~/Library/LaunchAgents/local.recall.plist   # macOS
+systemctl --user disable --now recall; rm ~/.config/systemd/user/recall.service             # Linux
+```
+
 An agent that runs outside Rex and Herdr is indexed at the next start of the service, or with `recall save`.
 
 ## Where sessions go
