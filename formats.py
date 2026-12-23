@@ -22,7 +22,7 @@ FILE = re.compile(r'<file name="([^"]+)">.*?</file>', re.S)
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
 FROM_AGENT = re.compile(r"\s*(<hc from=|<agent-message|\[Subagent|<task-notification|<file name=\"[^\"]*/artifacts/)")
-HEADLESS_DIR = re.compile(r"/workflows/runs/|^/private/|^/tmp/|/\.worktrees/harness-|/\.worktrees/orda-")
+HEADLESS_DIR = re.compile(r"^/private/|^/tmp/|/\.worktrees/harness-")
 
 
 class Row(NamedTuple):
