@@ -1,4 +1,4 @@
 - The repo is public. Client names go in the `.envrc` of the client folder, never in code, tests or examples.
-- The split in `stores.py` is a promise to clients. In doubt, a session stays on its machine. Run `npm run check` after each change.
+- The split in `src/recall/stores.py` is a promise to clients. In doubt, a session stays on its machine. Run `./check` after each change.
 - `recall` stores raw lines only. No summaries, no categories, no model calls.
 - `recall` knows agents, not multiplexers. A hook only runs `recall save --later`: a save reads what every log gained, so it needs no session ID, and the next one makes up for a stop that was missed.

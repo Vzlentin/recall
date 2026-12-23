@@ -80,12 +80,12 @@ One line in their global instructions is enough:
 
 ## Add an agent
 
-Add its parser to `formats.py`: where its files are, the folders of a session, and which lines a person typed. Then give it a hook in `hooks/` that runs `recall save --later`, and add that to `setup`.
+Add its parser to `src/recall/formats.py`: where its files are, the folders of a session, and which lines a person typed. Then give it a hook in `hooks/` that runs `recall save --later`, and add that to `setup`.
 
 ## Test
 
 The tests need direnv and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-npm ci && npm run check
+./check
 ```

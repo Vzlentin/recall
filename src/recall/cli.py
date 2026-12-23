@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """recall: search everything that was said in any agent session.
 
   recall search WORDS...     lines that match, best first
@@ -27,9 +26,8 @@ import sys
 import time
 from pathlib import Path
 
-import index
-import stores
-from formats import FORMATS
+from recall import index, stores
+from recall.formats import FORMATS
 
 SQL_SECONDS = 20
 SETTLE_SECONDS = 1  # Claude Code says that it is done just before it writes its last line.
@@ -204,7 +202,3 @@ def main() -> None:
         sys.exit(f"recall: {error}")
     except BrokenPipeError:
         sys.exit(0)
-
-
-if __name__ == "__main__":
-    main()

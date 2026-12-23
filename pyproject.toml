@@ -1,0 +1,10 @@
+[project]
+name = "recall"
+version = "0.1.0"
+description = "Search everything that was said in any agent session"
+license = "MIT"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 120
+extend-include = ["bin/recall"]

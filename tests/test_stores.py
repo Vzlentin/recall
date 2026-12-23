@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-RECALL = Path(__file__).resolve().parent.parent / "recall.py"
+RECALL = Path(__file__).resolve().parent.parent / "bin/recall"
 TEXTS = "select text from lines order by text"
 
 

@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-import stores
-from formats import FORMATS
+from recall import stores
+from recall.formats import FORMATS
 
 CURSORS = stores.STATE / "cursors.db"
 MACHINE = platform.node().split(".")[0]
