@@ -1,6 +1,6 @@
 # recall
 
-Search everything that was said in any agent session: Pi, Claude Code and agy.
+Search everything that was said in any agent session: Pi, Claude Code and Antigravity.
 
 The raw session logs are the only source. `recall` puts them in SQLite files with full-text search. Nothing is summarized, so nothing goes stale.
 
@@ -10,24 +10,35 @@ recall read SESSION LINE    the conversation around a line
 recall sql "select ..."     read-only
 ```
 
-## How it stays up to date
-
-```text
-agent-stops | recall follow
-```
-
-Each time an agent stops, `agent-stops` prints its name and its session, with a tab between them. `recall follow` indexes the new lines of that session. Anything that prints the same lines can feed it.
-
-Run `setup`, then `recall/service`. It installs that pipe as a service, with launchd or systemd, and restarts it when you run it again. With `--if-installed` it only restarts, for an update script. On Linux the service stops when you log out, unless you run `loginctl enable-linger`. A server that only receives sessions doesn't need the service.
-
-To remove it:
+## Install
 
 ```sh
-launchctl bootout gui/$(id -u)/local.recall; rm ~/Library/LaunchAgents/local.recall.plist   # macOS
-systemctl --user disable --now recall; rm ~/.config/systemd/user/recall.service             # Linux
+git clone https://github.com/Vzlentin/recall && ./recall/setup
+recall save
 ```
 
-An agent that runs outside Rex and Herdr is indexed at the next start of the service, or with `recall save`.
+`setup` links the command, and adds a hook to each agent that it finds:
+
+| Agent | Event | Hook |
+|---|---|---|
+| Pi | `agent_settled` | `~/.pi/agent/extensions/recall.ts`, a link |
+| Claude Code | `Stop`, `SessionEnd` | `~/.claude/skills/recall`, a link to a plugin |
+| Antigravity | `Stop` | a plugin, which `agy` copies |
+
+Run it again after you install another agent, and restart the agents that are open. It needs Python 3.11, and [direnv](https://direnv.net) to send sessions to a server.
+
+## How it stays up to date
+
+Each time an agent stops, its hook runs `recall save --later`. That returns at once, and a second later it indexes the new lines of every session. When a stop is missed, because an agent crashed or a server was away, the next one makes up for it.
+
+`~/.local/state/recall/later.log` has the errors of the last save that a hook started.
+
+To remove the hooks:
+
+```sh
+rm ~/.pi/agent/extensions/recall.ts ~/.claude/skills/recall
+agy plugin uninstall recall
+```
 
 ## Where sessions go
 
@@ -53,7 +64,7 @@ export RECALL_STORE=local:acme
 - One folder that stays home keeps the whole session home, also when the session enters it late. The lines that were on the server are deleted there.
 - An unknown folder and a blocked `.envrc` stay home.
 - direnv only reads the nearest `.envrc`. One that is deeper needs `source_up`, or its folder goes to the server.
-- When the server is away, the next `recall save` sends what it missed.
+- When the server is away, the next save sends what it missed.
 
 A search only asks the store of the folder you are in. To search acme, run it from `~/work/acme`. An answer becomes part of the session that asked, so a wider search would carry acme lines to the server.
 
@@ -69,12 +80,12 @@ One line in their global instructions is enough:
 
 ## Add an agent
 
-Add its parser to `formats.py`: where its files are, the folders of a session, and which lines a person typed.
+Add its parser to `formats.py`: where its files are, the folders of a session, and which lines a person typed. Then give it a hook in `hooks/` that runs `recall save --later`, and add that to `setup`.
 
 ## Test
 
-The tests need direnv.
+The tests need direnv and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-python3 -m unittest discover -s recall/tests
+npm ci && npm run check
 ```

@@ -4,8 +4,7 @@
   recall search WORDS...     lines that match, best first
   recall read SESSION LINE   the conversation around a line
   recall sql "select ..."    anything else, read-only
-  recall save [AGENT [ID]]   index new lines: of all agents, one agent or one session
-  recall follow              save for each "agent<TAB>session" line on stdin, such as from `agent-stops`
+  recall save                index what the sessions gained. The hooks of the agents run it with --later
   recall where [FOLDER]      the store that keeps the sessions of a folder (see stores.py)
 
 search, read and sql ask the store of the current folder.
@@ -24,7 +23,6 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -39,27 +37,27 @@ SPEECH = "user,agent,unsure"
 
 
 def run_save(args: argparse.Namespace) -> None:
-    away, broken = index.save_all([args.agent] if args.agent else list(FORMATS), args.session)
+    if args.later:
+        go_to_background()
+        time.sleep(SETTLE_SECONDS)
+    away, broken = index.save_all()
     if away:
         sys.exit(os.EX_TEMPFAIL)
     if broken:
         sys.exit(1)
 
 
-def run_follow(args: argparse.Namespace) -> None:
-    """One line on stdin for each agent that stops. Any program that prints such lines can feed the index."""
-    behind = save()  # what was said while nobody watched
-    for line in sys.stdin:
-        agent, _, session = line.rstrip("\n").partition("\t")
-        if agent in FORMATS:
-            time.sleep(SETTLE_SECONDS)
-            behind = save() if behind else save(agent, session)
-
-
-def save(*session: str) -> bool:
-    """In a process of its own, so that a failure does not stop the watch. Return whether a store was away."""
-    done = subprocess.run([sys.executable, __file__, "save", *session], stdout=subprocess.DEVNULL)
-    return done.returncode == os.EX_TEMPFAIL
+def go_to_background() -> None:
+    """The caller goes on at once. An agent that quits or a hook that times out does not stop the save."""
+    os.umask(0o077)
+    stores.STATE.mkdir(parents=True, exist_ok=True)
+    log = os.open(stores.STATE / "later.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    null = os.open(os.devnull, os.O_RDWR)
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    for source, target in ((null, 0), (null, 1), (log, 2)):
+        os.dup2(source, target)
 
 
 def run_take(args: argparse.Namespace) -> None:
@@ -79,7 +77,10 @@ def match(words: list[str], joiner: str) -> str:
 
 def find(db: sqlite3.Connection, args: argparse.Namespace) -> list[tuple]:
     who = args.who.split(",")
-    where, values = ["words match ?", f"who in ({','.join('?' * len(who))})", "session != ?"], [*who, stores.OWN_SESSION]
+    where, values = (
+        ["words match ?", f"who in ({','.join('?' * len(who))})", "session != ?"],
+        [*who, stores.OWN_SESSION],
+    )
     for column, value in (("project", args.project), ("agent", args.agent)):
         if value:
             where.append(f"{column} like ?")
@@ -129,7 +130,10 @@ def show_sql(db: sqlite3.Connection, args: argparse.Namespace) -> list[str]:
     db.set_progress_handler(lambda: time.time() > stop, 10_000)
     cursor = db.execute(args.query)
     names = "\t".join(column[0] for column in cursor.description)
-    return [names, *("\t".join(" ".join(str(value).split())[:500] for value in row) for row in cursor.fetchmany(args.n))]
+    return [
+        names,
+        *("\t".join(" ".join(str(value).split())[:500] for value in row) for row in cursor.fetchmany(args.n)),
+    ]
 
 
 def run_query(args: argparse.Namespace) -> None:
@@ -149,11 +153,15 @@ def run_query(args: argparse.Namespace) -> None:
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="recall", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        prog="recall", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     verbs = parser.add_subparsers(required=True, metavar="VERB")
     search = verbs.add_parser("search", help="lines that match, best first")
     search.add_argument("words", nargs="+")
-    search.add_argument("--who", default=SPEECH, help=f"several with commas: user, agent, unsure, tool (default {SPEECH})")
+    search.add_argument(
+        "--who", default=SPEECH, help=f"several with commas: user, agent, unsure, tool (default {SPEECH})"
+    )
     search.add_argument("--project", help="part of the project path")
     search.add_argument("--agent", choices=FORMATS)
     search.add_argument("--since", help="date, such as 2026-11-20")
@@ -173,12 +181,14 @@ def parse(argv: list[str]) -> argparse.Namespace:
     sql.add_argument("-n", type=int, default=50)
     sql.set_defaults(run=run_query, show=show_sql)
     for query in (search, read, sql):
-        query.add_argument("--here", action="store_true", help="ask the local store of this machine, which also has the sessions of unknown folders")
+        query.add_argument(
+            "--here",
+            action="store_true",
+            help="ask the local store of this machine, which also has the sessions of unknown folders",
+        )
     keep = verbs.add_parser("save", help="index new lines")
-    keep.add_argument("agent", nargs="?", choices=FORMATS)
-    keep.add_argument("session", nargs="?", default="", help="session ID, for one session")
+    keep.add_argument("--later", action="store_true", help="in a second and in the background, for hooks")
     keep.set_defaults(run=run_save)
-    verbs.add_parser("follow", help="save for each line on stdin").set_defaults(run=run_follow)
     where = verbs.add_parser("where", help="the store that keeps the sessions of a folder")
     where.add_argument("folder", nargs="?", default=".")
     where.set_defaults(run=run_where)

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -17,7 +18,9 @@ TEXTS = "select text from lines order by text"
 
 def entry(number: int, role: str, text: str) -> str:
     message = {"role": role, "content": [{"type": "text", "text": text}]}
-    return json.dumps({"type": "message", "id": f"e{number}", "timestamp": f"2026-01-01T00:00:{number:02}Z", "message": message})
+    return json.dumps(
+        {"type": "message", "id": f"e{number}", "timestamp": f"2026-01-01T00:00:{number:02}Z", "message": message}
+    )
 
 
 class Stores(unittest.TestCase):
@@ -29,7 +32,16 @@ class Stores(unittest.TestCase):
         self.app, self.acme, self.other = (self.home / name for name in ("app", "work/acme", "work/other"))
         self.logs, self.claude_logs = self.home / ".pi/agent/sessions/x", self.home / ".claude/projects/x"
         remote_bin, config = self.server / ".local/bin", self.home / ".config/recall"
-        for folder in (self.app, self.acme / "api", self.other, self.home / "bin", remote_bin, config, self.logs, self.claude_logs):
+        for folder in (
+            self.app,
+            self.acme / "api",
+            self.other,
+            self.home / "bin",
+            remote_bin,
+            config,
+            self.logs,
+            self.claude_logs,
+        ):
             folder.mkdir(parents=True)
         (remote_bin / "recall").symlink_to(RECALL)
         self.default = config / "store"
@@ -40,7 +52,8 @@ class Stores(unittest.TestCase):
 
     def run_in(self, home: Path, *command: str, cwd: Path | None = None, check: bool = True) -> str:
         env = {
-            "HOME": str(home), "XDG_DATA_HOME": str(self.home / "data"),
+            "HOME": str(home),
+            "XDG_DATA_HOME": str(self.home / "data"),
             "PATH": f"{self.home}/bin:{Path(sys.executable).parent}:{os.environ['PATH']}",
         }
         return subprocess.run(command, capture_output=True, text=True, env=env, cwd=cwd or self.app, check=check).stdout
@@ -68,7 +81,13 @@ class Stores(unittest.TestCase):
 
     def claude(self, *turns: tuple[Path, str]) -> None:
         lines = [
-            {"type": "user", "uuid": f"c{number}", "timestamp": "2026", "cwd": str(cwd), "message": {"role": "user", "content": text}}
+            {
+                "type": "user",
+                "uuid": f"c{number}",
+                "timestamp": "2026",
+                "cwd": str(cwd),
+                "message": {"role": "user", "content": text},
+            }
             for number, (cwd, text) in enumerate(turns)
         ]
         (self.claude_logs / "c1.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
@@ -171,6 +190,18 @@ class Stores(unittest.TestCase):
         self.pi("s1", None, entry(1, "user", "zebra"))
         self.recall("save")
         self.assertIn("[zebra]", self.recall("search", "--here", "zebra"))
+
+    def test_a_save_for_later_returns_first_and_still_saves(self) -> None:
+        self.default.unlink()
+        self.pi("s1", self.app, entry(1, "user", "beta"))
+        self.recall("save")
+        self.pi("s2", self.app, entry(2, "user", "alpha"))
+        self.recall("save", "--later")
+        self.assertNotIn("alpha", self.recall("sql", TEXTS))
+        stop = time.monotonic() + 10
+        while "alpha" not in self.recall("sql", TEXTS):
+            self.assertLess(time.monotonic(), stop, "the save never came")
+            time.sleep(0.1)
 
     def test_one_bad_log_does_not_block_the_others(self) -> None:
         self.pi("a", self.app, entry(1, "user", "half an emoji \ud83d"))

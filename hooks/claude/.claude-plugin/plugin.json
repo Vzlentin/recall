@@ -1,0 +1,6 @@
+{
+	"name": "recall",
+	"version": "0.1.0",
+	"description": "Saves the sessions in recall each time Claude stops",
+	"license": "MIT"
+}

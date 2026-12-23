@@ -48,7 +48,9 @@ class Fresh(NamedTuple):
 
 
 def load_cursor(db: sqlite3.Connection, path: Path) -> Cursor:
-    row = db.execute("select store, folders, offset, line, head, opened from cursors where path = ?", (str(path),)).fetchone()
+    row = db.execute(
+        "select store, folders, offset, line, head, opened from cursors where path = ?", (str(path),)
+    ).fetchone()
     return Cursor(row[0], tuple(json.loads(row[1])), row[2], row[3], row[4], bool(row[5])) if row else Cursor()
 
 
@@ -120,16 +122,15 @@ def save(db: sqlite3.Connection, agent: str, path: Path) -> int:
     return len(lines)
 
 
-def save_all(agents: list[str], session: str) -> tuple[bool, bool]:
+def save_all() -> tuple[bool, bool]:
     """Return whether a store was away, and whether a log could not be read."""
     db = stores.open_to_write(CURSORS, SCHEMA)
     away, broken = False, False
     with CURSORS.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # two saves of one session could put it in two stores
-        for agent in agents:
+        for agent in FORMATS:
             start, added = time.time(), 0
             paths = sorted(glob.glob(FORMATS[agent].pattern, recursive=True, include_hidden=True))
-            paths = [path for path in paths if session in path]
             for path in paths:
                 try:
                     added += save(db, agent, Path(path))
@@ -137,7 +138,7 @@ def save_all(agents: list[str], session: str) -> tuple[bool, bool]:
                     if not away:
                         print(f"recall: {error}. The next save sends the rest.", file=sys.stderr)
                     away = True
-                except Exception as error:  # one bad log must not block the others
+                except Exception as error:  # noqa: BLE001 - one bad log must not block the others
                     print(f"recall: skipped {path}: {error!r}", file=sys.stderr)
                     broken = True
             print(f"{agent}: {len(paths)} files, {added} lines, {time.time() - start:.1f} s")

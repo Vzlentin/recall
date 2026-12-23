@@ -1,0 +1,7 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+	"name": "recall",
+	"version": "0.1.0",
+	"description": "Saves the sessions in recall each time Antigravity stops",
+	"license": "MIT"
+}
