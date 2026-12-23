@@ -18,15 +18,27 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, NamedTuple
+from typing import NamedTuple
 
 CONFIG = Path.home() / ".config/recall/store"
 STATE = Path.home() / ".local/state/recall"
 LOCAL = "local"
 STORE = re.compile(r"local(:\w+)?|[\w][\w.@-]*")
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ControlMaster=auto",
-       "-o", "ControlPath=~/.ssh/recall-%C", "-o", "ControlPersist=10m"]
+SSH = [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=3",
+    "-o",
+    "ControlMaster=auto",
+    "-o",
+    "ControlPath=~/.ssh/recall-%C",
+    "-o",
+    "ControlPersist=10m",
+]
 REMOTE_RECALL = "~/.local/bin/recall"
 AWAY: set[str] = set()  # machines that failed in this run, asking each one again costs seconds per log
 OWN_SESSION = os.environ.get("PI_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
@@ -96,7 +108,7 @@ def store_of(folder: str) -> str:
     env = {name: value for name, value in os.environ.items() if name != "RECALL_STORE"}
     command = ["direnv", "exec", str(path), "sh", "-c", 'printf %s "$RECALL_STORE"']
     try:
-        done = subprocess.run(command, env=env, cwd="/", capture_output=True, text=True, timeout=30)
+        done = subprocess.run(command, check=False, env=env, cwd="/", capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:
         return LOCAL
     if done.returncode:
@@ -168,7 +180,9 @@ def remote(host: str, argv: list[str], stdin: str = "") -> str:
         raise Away(f"{host} did not answer")
     command = f"env {shlex.quote('PI_SESSION_ID=' + OWN_SESSION)} {REMOTE_RECALL} {shlex.join(argv)}"
     try:
-        done = subprocess.run([*SSH, host, command], input=stdin, text=True, capture_output=True, timeout=120)
+        done = subprocess.run(
+            [*SSH, host, command], check=False, input=stdin, text=True, capture_output=True, timeout=120
+        )
     except subprocess.TimeoutExpired:
         AWAY.add(host)
         raise Away(f"{host} did not answer") from None

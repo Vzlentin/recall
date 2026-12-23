@@ -10,17 +10,18 @@ A row is (uid, time, who, text). `who` is:
 import json
 import re
 import sqlite3
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Callable, Iterator, NamedTuple
+from typing import NamedTuple
 from urllib.parse import unquote
 
 HOME = Path.home()
 AGY = HOME / ".gemini/antigravity-cli"
 
-SKILL = re.compile(r'<skill name="([^"]+)".*?</skill>', re.S)
-FILE = re.compile(r'<file name="([^"]+)">.*?</file>', re.S)
-REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
-AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+SKILL = re.compile(r'<skill name="([^"]+)".*?</skill>', re.DOTALL)
+FILE = re.compile(r'<file name="([^"]+)">.*?</file>', re.DOTALL)
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 FROM_AGENT = re.compile(r"\s*(<hc from=|<agent-message|\[Subagent|<task-notification|<file name=\"[^\"]*/artifacts/)")
 HEADLESS_DIR = re.compile(r"^/private/|^/tmp/|/\.worktrees/harness-")
 
@@ -136,7 +137,12 @@ def agy_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
     uid, time = f"{session}/{entry.get('step_index')}/{kind}", str(entry.get("created_at") or "")
     if kind == "USER_INPUT":
         request = AGY_REQUEST.search(text)
-        yield Row(uid, time, "user" if entry.get("source") == "USER_EXPLICIT" else "agent", typed(request.group(1) if request else text))
+        yield Row(
+            uid,
+            time,
+            "user" if entry.get("source") == "USER_EXPLICIT" else "agent",
+            typed(request.group(1) if request else text),
+        )
     elif kind in ("SYSTEM_MESSAGE", "PLANNER_RESPONSE", "CHECKPOINT"):
         yield Row(uid, time, "agent", text)
         if entry.get("tool_calls"):
@@ -148,5 +154,7 @@ def agy_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
 FORMATS = {
     "pi": Format(str(HOME / ".pi/agent/sessions/**/*.jsonl"), pi_session, cwds, pi_rows),
     "claude": Format(str(HOME / ".claude/projects/**/*.jsonl"), lambda path: path.stem, cwds, claude_rows),
-    "agy": Format(str(AGY / "brain/*/.system_generated/logs/transcript_full.jsonl"), agy_session, agy_folders, agy_rows),
+    "agy": Format(
+        str(AGY / "brain/*/.system_generated/logs/transcript_full.jsonl"), agy_session, agy_folders, agy_rows
+    ),
 }
