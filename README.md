@@ -18,7 +18,7 @@ agent-stops | recall follow
 
 Each time an agent stops, `agent-stops` prints its name and its session, with a tab between them. `recall follow` indexes the new lines of that session. Anything that prints the same lines can feed it.
 
-Run `setup`, then `recall/service`. It installs that pipe as a service, with launchd or systemd, and restarts it when you run it again. On Linux the service stops when you log out, unless you run `loginctl enable-linger`. A server that only receives sessions doesn't need the service.
+Run `setup`, then `recall/service`. It installs that pipe as a service, with launchd or systemd, and restarts it when you run it again. With `--if-installed` it only restarts, for an update script. On Linux the service stops when you log out, unless you run `loginctl enable-linger`. A server that only receives sessions doesn't need the service.
 
 To remove it:
 

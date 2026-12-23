@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 # Installs or restarts the service that runs `agent-stops | recall follow`. Run ../setup first, it links both.
+# With --if-installed, it does nothing on a machine without the service.
 set -euo pipefail
 
 bin="$HOME/.local/bin"
+label=local.recall
+if [ "$(uname)" = Darwin ]; then
+    config="$HOME/Library/LaunchAgents/$label.plist"
+else
+    config="$HOME/.config/systemd/user/recall.service"
+fi
+
+if [ "${1:-}" = --if-installed ] && [ ! -e "$config" ]; then
+    exit
+fi
 
 die() {
     printf 'recall/service: %s\n' "$1" >&2
@@ -29,12 +40,10 @@ path="$path:/usr/bin:/bin"
 env -i HOME="$HOME" PATH="$path" "$bin/recall" where / >/dev/null
 
 mkdir -p -m 700 "$HOME/.local/state/recall"
+mkdir -p "$(dirname "$config")"
 
 if [ "$(uname)" = Darwin ]; then
-    label=local.recall
-    plist="$HOME/Library/LaunchAgents/$label.plist"
-    mkdir -p "$HOME/Library/LaunchAgents"
-    cat > "$plist" <<PLIST
+    cat > "$config" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -59,13 +68,12 @@ PLIST
     launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
     # launchd needs a moment to forget the old one.
     for _ in 1 2 3 4 5; do
-        launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null && break
+        launchctl bootstrap "gui/$(id -u)" "$config" 2>/dev/null && break
         sleep 1
     done
     launchctl print "gui/$(id -u)/$label" >/dev/null
 else
-    mkdir -p "$HOME/.config/systemd/user"
-    cat > "$HOME/.config/systemd/user/recall.service" <<UNIT
+    cat > "$config" <<UNIT
 [Unit]
 Description=recall: index each agent session when its agent stops
 
