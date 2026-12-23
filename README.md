@@ -2,7 +2,7 @@
 
 Search everything that was said in any agent session: Pi, Claude Code and agy.
 
-The raw session logs are the only source. `recall` puts them in one SQLite file with full-text search. Nothing is summarized, so nothing goes stale. You can delete the index at any time, `recall save` builds it again.
+The raw session logs are the only source. `recall` puts them in SQLite files with full-text search. Nothing is summarized, so nothing goes stale.
 
 ```text
 recall search WORDS         what you said comes first
@@ -20,28 +20,35 @@ Each time an agent stops, `mux watch` prints its name and its session, with a ta
 
 An agent that runs outside Rex and Herdr is indexed at the next start of the service, or with `recall save`.
 
-## Two machines
+## Where sessions go
 
-`recall` can send sessions to another machine, and `search` then asks both. `~/.config/recall/spaces.toml` says what stays home:
+Each session lives in one store. Its folder chooses which:
 
-```toml
-machine = "laptop"       # a fixed name, hostnames change with the network
-peer = "server"          # an SSH host, leave it out to send nothing
-keep_private = true      # false on a machine that must not hold private sessions
-
-[private.acme]
-paths = ["/work/acme/"]
-words = ["acme"]
+```text
+recall where ~/work/acme     local:acme
+recall where ~               server
 ```
 
-- One private word, folder or command keeps the whole session home. So does an unknown folder.
-- Only the conversation leaves, never tool output.
-- Without this file nothing leaves.
-- The other machine needs the same `[private]` part, it checks every line again.
+`~/.config/recall/store` names the store for everything:
 
-A word list can miss something, so look at `recall push --dry` before the first push.
+- `server`, an SSH host. Sessions go there with their tool output, and it needs `recall` too.
+- `local`, this machine. This is also what you get without the file.
 
-A new word only counts for new lines. To apply it to old ones, delete `~/.local/state/recall/recall.sqlite` on both machines and run `setup` again.
+An `.envrc` keeps a folder home, with [direnv](https://direnv.net):
+
+```sh
+export RECALL_STORE=local:acme
+```
+
+- Only the folder counts. If you talk about acme in another folder, that session goes to the server.
+- One folder that stays home keeps the whole session home, also when the session enters it late. The lines that were on the server are deleted there.
+- An unknown folder and a blocked `.envrc` stay home.
+- direnv only reads the nearest `.envrc`. One that is deeper needs `source_up`, or its folder goes to the server.
+- When the server is away, the next `recall save` sends what it missed.
+
+From `~/work/acme`, a question only sees `local:acme`. From elsewhere, it asks the server and every store on this machine.
+
+After you change an `.envrc` or the file, run `recall save`. It moves the sessions, as long as their raw logs still exist.
 
 ## Tell your agents
 
@@ -51,9 +58,11 @@ One line in their global instructions is enough:
 
 ## Add an agent
 
-Add its parser to `formats.py`: where its files are, and which lines a person typed.
+Add its parser to `formats.py`: where its files are, the folders of a session, and which lines a person typed.
 
 ## Test
+
+The tests need direnv.
 
 ```sh
 python3 -m unittest discover -s recall/tests

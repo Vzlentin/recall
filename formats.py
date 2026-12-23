@@ -35,7 +35,7 @@ class Row(NamedTuple):
 class Format(NamedTuple):
     pattern: str
     session: Callable[[Path], str]
-    project: Callable[[Path, str], str]
+    folders: Callable[[Path, list[dict]], list[str]]
     rows: Callable[[dict, str, str], Iterator[Row]]
 
 
@@ -61,9 +61,8 @@ def calls(content: object, kind: str, key: str) -> str:
     return "\n".join(f"{b.get('name')} {json.dumps(b.get(key), ensure_ascii=False)}" for b in found)
 
 
-def first_cwd(path: Path, head: str) -> str:
-    match = re.search(r'"cwd":\s*"((?:[^"\\]|\\.)*)"', head)
-    return json.loads(f'"{match.group(1)}"') if match else ""
+def cwds(path: Path, entries: list[dict]) -> list[str]:
+    return [entry["cwd"] for entry in entries if entry.get("cwd")]
 
 
 def pi_session(path: Path) -> str:
@@ -77,7 +76,9 @@ def pi_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
         return
     if entry.get("type") != "message":
         return
-    message = entry["message"]
+    message = entry.get("message")
+    if not isinstance(message, dict):
+        return
     role, content = message.get("role"), message.get("content")
     text = blocks(content, "text", "text")
     if role == "user":
@@ -115,8 +116,8 @@ def agy_session(path: Path) -> str:
     return path.relative_to(AGY / "brain").parts[0]
 
 
-def agy_project(path: Path, head: str) -> str:
-    """agy keeps the folders of a conversation in its own index. All of them count, so all of them are kept."""
+def agy_folders(path: Path, entries: list[dict]) -> list[str]:
+    """agy keeps the folders of a conversation in its own index."""
     query = "select workspace_uris from conversation_summaries where conversation_id = ?"
     for mode in ("mode=ro", "immutable=1"):  # the first one fails while agy is closed
         try:
@@ -126,8 +127,8 @@ def agy_project(path: Path, head: str) -> str:
         except sqlite3.Error:
             continue
         if row and row[0]:
-            return " ".join(unquote(uri.removeprefix("file://")) for uri in json.loads(row[0]))
-    return ""
+            return [unquote(uri.removeprefix("file://")) for uri in json.loads(row[0])]
+    return []
 
 
 def agy_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
@@ -145,7 +146,7 @@ def agy_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
 
 
 FORMATS = {
-    "pi": Format(str(HOME / ".pi/agent/sessions/**/*.jsonl"), pi_session, first_cwd, pi_rows),
-    "claude": Format(str(HOME / ".claude/projects/**/*.jsonl"), lambda path: path.stem, first_cwd, claude_rows),
-    "agy": Format(str(AGY / "brain/*/.system_generated/logs/transcript_full.jsonl"), agy_session, agy_project, agy_rows),
+    "pi": Format(str(HOME / ".pi/agent/sessions/**/*.jsonl"), pi_session, cwds, pi_rows),
+    "claude": Format(str(HOME / ".claude/projects/**/*.jsonl"), lambda path: path.stem, cwds, claude_rows),
+    "agy": Format(str(AGY / "brain/*/.system_generated/logs/transcript_full.jsonl"), agy_session, agy_folders, agy_rows),
 }
