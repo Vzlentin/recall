@@ -46,7 +46,9 @@ export RECALL_STORE=local:acme
 - direnv only reads the nearest `.envrc`. One that is deeper needs `source_up`, or its folder goes to the server.
 - When the server is away, the next `recall save` sends what it missed.
 
-From `~/work/acme`, a question only sees `local:acme`. From elsewhere, it asks the server and every store on this machine.
+A search only asks the store of the folder you are in. To search acme, run it from `~/work/acme`. An answer becomes part of the session that asked, so a wider search would carry acme lines to the server.
+
+`recall search --here` asks `local` on this machine, where the sessions of unknown folders are.
 
 After you change an `.envrc` or the file, run `recall save`. It moves the sessions, as long as their raw logs still exist.
 

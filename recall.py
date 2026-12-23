@@ -8,6 +8,7 @@
   recall follow              save for each "agent<TAB>session" line on stdin, such as from `agent-stops`
   recall where [FOLDER]      the store that keeps the sessions of a folder (see stores.py)
 
+search, read and sql ask the store of the current folder.
 search ranks what the user said first. It leaves out tool output: add --who tool.
 Options: --who user --project NAME --since DATE --before DATE --newest -n 20
 
@@ -132,25 +133,19 @@ def show_sql(db: sqlite3.Connection, args: argparse.Namespace) -> list[str]:
 
 
 def run_query(args: argparse.Namespace) -> None:
-    """Ask each store that this folder may see. `--here` is the same question, from another machine."""
-    asked = [stores.LOCAL] if args.here else stores.readable(os.getcwd())
-    found = False
-    for store in asked:
-        if stores.is_local(store):
-            if not stores.file_of(store).exists():
-                continue
-            text = "\n".join(args.show(stores.open_to_read(store), args))
-        else:
-            verb, *rest = sys.argv[1:]
-            try:
-                text = stores.remote(store, [verb, "--here", *rest])
-            except stores.Away as error:
-                text = f"({error})"
-        if text:
-            found = True
-            print(f"on {store}:\n{text}" if len(asked) > 1 else text)
-    if not found and not args.here:
-        print("Nothing found. Try other words, the other language, or --who tool.")
+    """Ask the store of this folder and no other. The answer becomes part of a session that is kept there."""
+    store = stores.LOCAL if args.here else stores.store_of(os.getcwd())
+    if not stores.is_local(store):
+        verb, *rest = sys.argv[1:]
+        try:
+            print(stores.remote(store, [verb, "--here", *rest]))
+        except stores.Away as error:
+            sys.exit(f"recall: {error}")
+        return
+    if not stores.file_of(store).exists():
+        sys.exit(f"recall: nothing in {store} yet, run `recall save` first")
+    shown = args.show(stores.open_to_read(store), args)
+    print("\n".join(shown) or "Nothing found. Try other words, the other language, or --who tool.")
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -178,7 +173,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     sql.add_argument("-n", type=int, default=50)
     sql.set_defaults(run=run_query, show=show_sql)
     for query in (search, read, sql):
-        query.add_argument("--here", action="store_true", help="only the local store of this machine")
+        query.add_argument("--here", action="store_true", help="ask the local store of this machine, which also has the sessions of unknown folders")
     keep = verbs.add_parser("save", help="index new lines")
     keep.add_argument("agent", nargs="?", choices=FORMATS)
     keep.add_argument("session", nargs="?", default="", help="session ID, for one session")

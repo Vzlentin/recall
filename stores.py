@@ -131,16 +131,6 @@ def open_to_read(store: str) -> sqlite3.Connection:
     return db
 
 
-def readable(folder: str) -> list[str]:
-    """The stores that a question from this folder may ask. Work for one client only sees the store of that client."""
-    own = store_of(folder)
-    if is_local(own) and own != default_store():
-        return [own]
-    files = sorted(STATE.glob("*.sqlite"))
-    here = [LOCAL if file == file_of(LOCAL) else f"{LOCAL}:{file.stem}" for file in files]
-    return here if is_local(own) else [own, *here]
-
-
 def forget(store: str, agent: str, session: str) -> None:
     deliver(store, [{"forget": [agent, session]}])
 

@@ -157,14 +157,20 @@ class Stores(unittest.TestCase):
         self.assertNotIn("[zebra] three", found)
         self.assertFalse((self.home / "asked").exists())
 
-    def test_the_other_folders_ask_the_server_and_this_machine(self) -> None:
+    def test_the_other_folders_only_ask_the_server(self) -> None:
+        """Their sessions go to the server, so a client line that they find would go there too."""
         self.pi("s1", self.app, entry(1, "user", "zebra one"))
         self.pi("s2", self.acme, entry(2, "user", "zebra two"))
         self.recall("save")
         found = self.recall("search", "zebra")
         self.assertIn("[zebra] one", found)
-        self.assertIn("[zebra] two", found)
+        self.assertNotIn("[zebra] two", found)
         self.assertIn("zebra one", self.recall("read", "s1", "2"))
+
+    def test_here_finds_a_session_of_an_unknown_folder(self) -> None:
+        self.pi("s1", None, entry(1, "user", "zebra"))
+        self.recall("save")
+        self.assertIn("[zebra]", self.recall("search", "--here", "zebra"))
 
     def test_one_bad_log_does_not_block_the_others(self) -> None:
         self.pi("a", self.app, entry(1, "user", "half an emoji \ud83d"))
