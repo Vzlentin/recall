@@ -1,32 +1,24 @@
-"""Where each session is kept. A session lives in one store, and its folders choose which.
+"""The store: a SQLite file, on this machine or on another one over SSH.
 
-A store is one of:
-  local        recall.sqlite on this machine
-  local:NAME   NAME.sqlite on this machine
-  HOST         the local store of another machine, over SSH
-
-RECALL_STORE names the store. The .envrc of a folder can set it for that folder, an exported one counts for the
-other folders. Without it they use the store in ~/.config/recall/store. Without that file they use local, so
-nothing leaves.
+RECALL_STORE names it, or `store` in $XDG_CONFIG_HOME/recall/config.toml. It is a path, or HOST:PATH.
+Without a path, HOST: is the store that the other machine uses itself.
 """
 
-import functools
 import json
 import os
 import re
 import shlex
-import shutil
 import sqlite3
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-CONFIG = Path.home() / ".config/recall/store"
-STATE = Path.home() / ".local/state/recall"
-LOCAL = "local"
-STORE = re.compile(r"local(:\w+)?|[\w][\w.@-]*")
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "recall"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "recall/config.toml"
+REMOTE = re.compile(r"(\w[\w.@-]*):(.*)")
 SSH = [
     "ssh",
     "-o",
@@ -41,7 +33,6 @@ SSH = [
     "ControlPersist=10m",
 ]
 REMOTE_RECALL = "~/.local/bin/recall"
-AWAY: set[str] = set()  # machines that failed in this run, asking each one again costs seconds per log
 OWN_SESSION = os.environ.get("PI_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
 
 SCHEMA = """
@@ -75,62 +66,30 @@ class Line(NamedTuple):
     text: str
 
 
+class Store(NamedTuple):
+    host: str
+    path: str
+
+
 class Away(Exception):
-    """The machine of a store did not answer, or refused."""
+    """The machine of the store did not answer, or refused."""
 
 
-def checked(store: str, source: str) -> str:
-    if not STORE.fullmatch(store):
-        sys.exit(f"recall: {store!r} is not a store, see {source}")
-    return store
+def store_name() -> str:
+    if named := os.environ.get("RECALL_STORE"):
+        return named
+    if CONFIG.exists():
+        try:
+            return tomllib.loads(CONFIG.read_text())["store"]
+        except (tomllib.TOMLDecodeError, KeyError) as error:
+            sys.exit(f'recall: {CONFIG} needs a line such as store = "~/recall.sqlite" ({error!r})')
+    return str(STATE / "store.sqlite")
 
 
-def is_local(store: str) -> bool:
-    return store.partition(":")[0] == LOCAL
-
-
-@functools.cache
-def default_store() -> str:
-    """The store of the folders without their own."""
-    if exported := os.environ.get("RECALL_STORE"):
-        # direnv exported it for one folder, and only direnv can tell what was there before
-        return LOCAL if "DIRENV_DIFF" in os.environ else checked(exported, "RECALL_STORE")
-    return configured_store()
-
-
-def configured_store() -> str:
-    return checked(CONFIG.read_text().strip(), str(CONFIG)) if CONFIG.exists() else LOCAL
-
-
-@functools.cache
-def store_of(folder: str) -> str:
-    """The store that the .envrc of the folder names. An .envrc that cannot be read keeps the session here."""
-    # the folder of an old session is often gone, its parents still hold the .envrc
-    path = Path(folder)
-    while not path.is_dir() and path != path.parent:
-        path = path.parent
-    if not shutil.which("direnv"):
-        return LOCAL if any((parent / ".envrc").exists() for parent in (path, *path.parents)) else default_store()
-    # direnv first undoes the .envrc of the shell that runs this, so what is left was exported for all folders
-    command = ["direnv", "exec", str(path), "sh", "-c", 'printf %s "$RECALL_STORE"']
-    try:
-        done = subprocess.run(command, check=False, cwd="/", capture_output=True, text=True, timeout=30)
-    except subprocess.TimeoutExpired:
-        return LOCAL
-    if done.returncode:
-        return LOCAL
-    return checked(done.stdout, f"RECALL_STORE in {path}") if done.stdout else configured_store()
-
-
-def store_of_all(folders: list[str]) -> str:
-    """One folder that stays here keeps the whole session here. So does an unknown folder."""
-    stores = [store_of(folder) for folder in folders] or [LOCAL]
-    named = [store for store in stores if is_local(store) and store != LOCAL]
-    return (named or [store for store in stores if store == LOCAL] or stores)[0]
-
-
-def file_of(store: str) -> Path:
-    return STATE / f"{store.partition(':')[2] or 'recall'}.sqlite"
+def current() -> Store:
+    name = store_name()
+    remote = REMOTE.fullmatch(name)
+    return Store(remote[1], remote[2]) if remote else Store("", str(Path(name).expanduser()))
 
 
 def open_to_write(path: Path, schema: str) -> sqlite3.Connection:
@@ -143,56 +102,40 @@ def open_to_write(path: Path, schema: str) -> sqlite3.Connection:
     return db
 
 
-def open_to_read(store: str) -> sqlite3.Connection:
-    db = sqlite3.connect(f"file:{file_of(store)}?mode=ro", uri=True, timeout=60)
+def open_to_read(path: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True, timeout=60)
     db.execute("pragma query_only=1")
     return db
 
 
-def forget(store: str, agent: str, session: str) -> None:
-    deliver(store, [{"forget": [agent, session]}])
-
-
-def add(store: str, lines: Iterable[Line]) -> None:
-    deliver(store, [{"line": line._asdict()} for line in lines])
-
-
-def deliver(store: str, messages: list[dict]) -> None:
-    if not messages:
+def add(store: Store, lines: list[Line]) -> None:
+    """All of the lines or none. Adding them twice changes nothing."""
+    if not lines:
         return
-    if is_local(store):
-        take(store, messages)
+    if store.host:
+        ask(store, ["take"], "\n".join(json.dumps(line._asdict()) for line in lines))
     else:
-        remote(store, ["take"], "\n".join(json.dumps(message) for message in messages))
+        write(store, lines)
 
 
-def take(store: str, messages: Iterable[dict]) -> None:
-    """All of the messages or none. Taking them twice changes nothing."""
-    db = open_to_write(file_of(store), SCHEMA)
+def write(store: Store, lines: Iterable[Line]) -> None:
+    db = open_to_write(Path(store.path), SCHEMA)
     marks = ",".join("?" * len(Line._fields))
-    insert = f"insert or ignore into lines({','.join(Line._fields)}) values ({marks})"
     with db:
-        for message in messages:
-            if "forget" in message:
-                db.execute("delete from lines where agent = ? and session = ?", message["forget"])
-            else:
-                db.execute(insert, Line(**message["line"]))
+        db.executemany(f"insert or ignore into lines({','.join(Line._fields)}) values ({marks})", lines)
     db.close()
 
 
-def remote(host: str, argv: list[str], stdin: str = "") -> str:
-    """Run recall on the other machine. It knows which session asks, to leave it out of a search."""
-    if host in AWAY:
-        raise Away(f"{host} did not answer")
-    command = f"env {shlex.quote('PI_SESSION_ID=' + OWN_SESSION)} {REMOTE_RECALL} {shlex.join(argv)}"
+def ask(store: Store, argv: list[str], stdin: str = "") -> str:
+    """Run recall on the machine of the store. It knows which session asks, to leave it out of a search."""
+    names = [f"RECALL_STORE={store.path}", f"PI_SESSION_ID={OWN_SESSION}"]
+    command = f"env {shlex.join(names)} {REMOTE_RECALL} {shlex.join(argv)}"
     try:
         done = subprocess.run(
-            [*SSH, host, command], check=False, input=stdin, text=True, capture_output=True, timeout=120
+            [*SSH, store.host, command], check=False, input=stdin, text=True, capture_output=True, timeout=120
         )
     except subprocess.TimeoutExpired:
-        AWAY.add(host)
-        raise Away(f"{host} did not answer") from None
+        raise Away(f"{store.host} did not answer") from None
     if done.returncode:
-        AWAY.add(host)
-        raise Away(f"{host} failed: {done.stderr.strip()[-500:]}")
+        raise Away(f"{store.host} failed: {done.stderr.strip()[-500:]}")
     return done.stdout.strip()

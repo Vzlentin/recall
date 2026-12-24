@@ -1,6 +1,6 @@
 {
 	"hooks": {
-		"Stop": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/recall\" save --later" }] }],
-		"SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/recall\" save --later" }] }]
+		"Stop": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/recall\" save --later -" }] }],
+		"SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/recall\" save --later -" }] }]
 	}
 }

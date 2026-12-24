@@ -6,7 +6,7 @@
 		{
 			"name": "recall",
 			"source": "./hooks/claude",
-			"description": "Saves the sessions in recall each time Claude stops"
+			"description": "Saves the session in recall each time Claude stops"
 		}
 	]
 }

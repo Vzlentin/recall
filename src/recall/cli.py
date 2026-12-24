@@ -3,10 +3,9 @@
   recall search WORDS...     lines that match, best first
   recall read SESSION LINE   the conversation around a line
   recall sql "select ..."    anything else, read-only
-  recall save                index what the sessions gained. The hooks of the agents run it with --later
-  recall where [FOLDER]      the store that keeps the sessions of a folder (see stores.py)
+  recall save [LOG]          add what one session log gained to the store, or all of them
+  recall where               the store in use: $RECALL_STORE, or the one in config.toml
 
-search, read and sql ask the store of the current folder.
 search ranks what the user said first. It leaves out tool output: add --who tool.
 Options: --who user --project NAME --since DATE --before DATE --newest -n 20
 
@@ -35,14 +34,24 @@ SPEECH = "user,agent,unsure"
 
 
 def run_save(args: argparse.Namespace) -> None:
+    logs = [(index.agent_of(log), log) for log in session_logs(args.log)] if args.log else None
     if args.later:
         go_to_background()
         time.sleep(SETTLE_SECONDS)
-    away, broken = index.save_all()
-    if away:
-        sys.exit(os.EX_TEMPFAIL)
-    if broken:
+    if not index.save_logs(logs or [(agent, log) for agent in FORMATS for log in index.logs_of(agent)]):
         sys.exit(1)
+
+
+def session_logs(name: str) -> list[Path]:
+    """The log of a session, with the logs of its subagents that Claude Code keeps next to it."""
+    log = log_of_hook(json.load(sys.stdin)) if name == "-" else Path(name).absolute()
+    return [log, *sorted(log.with_suffix("").glob("**/*.jsonl"))]
+
+
+def log_of_hook(event: dict) -> Path:
+    if "transcriptPath" in event:  # agy names its short log, the full one is next to it
+        return Path(event["transcriptPath"]).with_name("transcript_full.jsonl")
+    return Path(event["transcript_path"])
 
 
 def go_to_background() -> None:
@@ -60,11 +69,11 @@ def go_to_background() -> None:
 
 def run_take(args: argparse.Namespace) -> None:
     """The receiving side of a store on another machine."""
-    stores.take(stores.LOCAL, (json.loads(raw) for raw in sys.stdin))
+    stores.add(stores.current(), [stores.Line(**json.loads(raw)) for raw in sys.stdin])
 
 
 def run_where(args: argparse.Namespace) -> None:
-    print(stores.store_of(os.path.abspath(args.folder)))
+    print(":".join(filter(None, stores.current())))
 
 
 def match(words: list[str], joiner: str) -> str:
@@ -135,18 +144,16 @@ def show_sql(db: sqlite3.Connection, args: argparse.Namespace) -> list[str]:
 
 
 def run_query(args: argparse.Namespace) -> None:
-    """Ask the store of this folder and no other. The answer becomes part of a session that is kept there."""
-    store = stores.LOCAL if args.here else stores.store_of(os.getcwd())
-    if not stores.is_local(store):
-        verb, *rest = sys.argv[1:]
+    store = stores.current()
+    if store.host:
         try:
-            print(stores.remote(store, [verb, "--here", *rest]))
+            print(stores.ask(store, sys.argv[1:]))
         except stores.Away as error:
             sys.exit(f"recall: {error}")
         return
-    if not stores.file_of(store).exists():
-        sys.exit(f"recall: nothing in {store} yet, run `recall save` first")
-    shown = args.show(stores.open_to_read(store), args)
+    if not Path(store.path).exists():
+        sys.exit(f"recall: {store.path} does not exist yet, run `recall save` first")
+    shown = args.show(stores.open_to_read(Path(store.path)), args)
     print("\n".join(shown) or "Nothing found. Try other words, the other language, or --who tool.")
 
 
@@ -178,18 +185,11 @@ def parse(argv: list[str]) -> argparse.Namespace:
     sql.add_argument("query")
     sql.add_argument("-n", type=int, default=50)
     sql.set_defaults(run=run_query, show=show_sql)
-    for query in (search, read, sql):
-        query.add_argument(
-            "--here",
-            action="store_true",
-            help="ask the local store of this machine, which also has the sessions of unknown folders",
-        )
-    keep = verbs.add_parser("save", help="index new lines")
+    keep = verbs.add_parser("save", help="add new lines to the store")
+    keep.add_argument("log", nargs="?", help="one session log, or - for the JSON that a hook gets (default: all logs)")
     keep.add_argument("--later", action="store_true", help="in a second and in the background, for hooks")
     keep.set_defaults(run=run_save)
-    where = verbs.add_parser("where", help="the store that keeps the sessions of a folder")
-    where.add_argument("folder", nargs="?", default=".")
-    where.set_defaults(run=run_where)
+    verbs.add_parser("where", help="the store in use").set_defaults(run=run_where)
     verbs.add_parser("take", help="receive lines from another machine").set_defaults(run=run_take)
     return parser.parse_args(argv)
 
