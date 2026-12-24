@@ -1,8 +1,8 @@
 # recall
 
-Search everything that was said in any agent session: Pi, Claude Code and Antigravity.
+Bitter lesson pilled agent memory.
 
-The raw session logs are the only source. `recall` puts them in SQLite files with full-text search. Nothing is summarized, so nothing goes stale.
+No summaries, no embeddings, no model that decides what is worth remembering. `recall` keeps every raw line of your agent sessions and makes it searchable. The agent searches, reads and judges for itself, so the memory gets better when the models do.
 
 ```text
 recall search WORDS         what you said comes first
@@ -17,7 +17,7 @@ git clone https://github.com/Vzlentin/recall && ./recall/setup
 recall save
 ```
 
-`setup` links the command, and adds a hook to each agent that it finds:
+`setup` links the command, and adds a hook to each agent that it finds in the following list:
 
 | Agent | Event | Hook |
 |---|---|---|
@@ -27,11 +27,20 @@ recall save
 
 Run it again after you install another agent, and restart the agents that are open. It needs Python 3.11, and [direnv](https://direnv.net) to send sessions to a server.
 
-## How it stays up to date
+## How it works
 
-Each time an agent stops, its hook runs `recall save --later`. That returns at once, and a second later it indexes the new lines of every session. When a stop is missed, because an agent crashed or a server was away, the next one makes up for it.
+```text
+agent stops -> hook -> recall save --later -> new lines of the JSONL logs -> SQLite + FTS5
+```
 
-`~/.local/state/recall/later.log` has the errors of the last save that a hook started.
+1. Agents already write each session to a JSONL log. `recall` only reads those logs.
+2. Each time an agent stops, its hook runs `recall save --later`. That returns at once and saves in the background a second later.
+3. A cursor for each log remembers how far it was read, so a save only parses what is new. It checks the logs of every agent, so if a stop is missed because an agent crashed or a server was away, the next save makes up for it.
+4. A small parser for each agent turns the new entries into rows: time, project, session, line, text, and who said it (`user`, `agent`, `tool`, or `unsure`).
+5. The rows go in one SQLite table, `lines`. Triggers keep an FTS5 index, `words`, in sync with it. The index ignores case and accents.
+6. `recall search` ranks matches with BM25, and what you typed counts double. When too few lines have all the words, it adds lines that have some of them. Tool output is left out unless you add `--who tool`.
+
+The databases and `later.log`, with the errors of the last save that a hook started, are in `~/.local/state/recall`.
 
 To remove the hooks:
 
