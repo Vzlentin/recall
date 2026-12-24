@@ -12,4 +12,4 @@ fi
 "${ruff[@]}" format --check
 "${ruff[@]}" check
 uvx ty@1.5.0 check
-python3 -m unittest discover -s tests
+uv run --quiet python -m unittest discover -s tests

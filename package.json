@@ -1,0 +1,11 @@
+{
+	"name": "recall",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Saves the sessions in recall each time Pi stops",
+	"license": "MIT",
+	"keywords": ["pi-package"],
+	"pi": {
+		"extensions": ["./hooks/pi.ts"]
+	}
+}

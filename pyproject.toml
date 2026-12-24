@@ -5,6 +5,12 @@ description = "Search everything that was said in any agent session"
 license = "MIT"
 requires-python = ">=3.11"
 
+[project.scripts]
+recall = "recall.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
 [tool.ruff]
 line-length = 120
-extend-include = ["bin/recall"]

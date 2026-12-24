@@ -12,20 +12,40 @@ recall sql "select ..."     read-only
 
 ## Install
 
+On macOS, Linux and WSL, with [uv](https://docs.astral.sh/uv/):
+
 ```sh
-git clone https://github.com/Vzlentin/recall && ./recall/setup
-recall save
+uv tool install git+https://github.com/Vzlentin/recall
 ```
 
-`setup` links the command, and adds a hook to each agent that it finds in the following list:
+Then add the hook to each agent that you use, and restart it:
 
-| Agent | Event | Hook |
-|---|---|---|
-| Pi | `agent_settled` | `~/.pi/agent/extensions/recall.ts`, a link |
-| Claude Code | `Stop`, `SessionEnd` | a plugin, `recall@recall`, from this repo on GitHub |
-| Antigravity | `Stop` | a plugin, which `agy` copies |
+```sh
+claude plugin install recall --marketplace Vzlentin/recall
+pi install https://github.com/Vzlentin/recall
+agy plugin install https://github.com/Vzlentin/recall/tree/main/hooks/agy
+```
 
-Run it again after you install another agent, and restart the agents that are open. It needs Python 3.11, and [direnv](https://direnv.net) to send sessions to a server.
+`recall save` indexes the sessions that you already have.
+
+[direnv](https://direnv.net) is optional. It lets a folder choose its store, see [Where sessions go](#where-sessions-go). If your store is a server and direnv is missing, `recall` refuses to save, because it cannot tell which folders must stay on your machine. The next save that works catches up.
+
+## Update
+
+```sh
+uv tool upgrade recall
+```
+
+The command is a copy, so a `git pull` in a clone does not update it.
+
+To work on the code, install it from your clone. The command then runs your files, and each edit counts at once:
+
+```sh
+git clone https://github.com/Vzlentin/recall && cd recall
+uv tool install --force -e .
+```
+
+To go back to the released one, run `uv tool install --force git+https://github.com/Vzlentin/recall`.
 
 ## How it works
 
@@ -42,13 +62,14 @@ agent stops -> hook -> recall save --later -> new lines of the JSONL logs -> SQL
 
 The databases and `later.log`, with the errors of the last save that a hook started, are in `~/.local/state/recall`.
 
-To remove the hooks:
+To remove it:
 
 ```sh
-rm ~/.pi/agent/extensions/recall.ts
 claude plugin uninstall recall@recall
 claude plugin marketplace remove recall
+pi remove https://github.com/Vzlentin/recall
 agy plugin uninstall recall
+uv tool uninstall recall
 ```
 
 ## Where sessions go
@@ -91,7 +112,7 @@ One line in their global instructions is enough:
 
 ## Add an agent
 
-Add its parser to `src/recall/formats.py`: where its files are, the folders of a session, and which lines a person typed. Then give it a hook in `hooks/` that runs `recall save --later`, and add that to `setup`.
+Add its parser to `src/recall/formats.py`: where its files are, the folders of a session, and which lines a person typed. Then give it a hook in `hooks/` that runs `recall save --later`, and add its install command to this file.
 
 ## Test
 

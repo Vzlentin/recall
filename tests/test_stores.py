@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-RECALL = Path(__file__).resolve().parent.parent / "bin/recall"
+RECALL = Path(sys.executable).parent / "recall"
 TEXTS = "select text from lines order by text"
 
 
@@ -59,7 +59,7 @@ class Stores(unittest.TestCase):
         return subprocess.run(command, capture_output=True, text=True, env=env, cwd=cwd or self.app, check=check).stdout
 
     def recall(self, *args: str, cwd: Path | None = None, check: bool = True) -> str:
-        return self.run_in(self.home, sys.executable, str(RECALL), *args, cwd=cwd, check=check)
+        return self.run_in(self.home, str(RECALL), *args, cwd=cwd, check=check)
 
     def envrc(self, folder: Path, store: str) -> None:
         (folder / ".envrc").write_text(f"export RECALL_STORE={store}\n")
@@ -96,7 +96,7 @@ class Stores(unittest.TestCase):
         """Saves, with one more open session, so that an empty server cannot pass for a kept secret."""
         self.pi("control", self.app, entry(50, "user", "control"))
         self.recall("save", check=False)
-        texts = self.run_in(self.server, sys.executable, str(RECALL), "sql", "--here", TEXTS).splitlines()[1:]
+        texts = self.run_in(self.server, str(RECALL), "sql", "--here", TEXTS).splitlines()[1:]
         self.assertIn("control", texts)
         return [text for text in texts if text != "control"]
 
@@ -112,7 +112,7 @@ class Stores(unittest.TestCase):
     def test_the_shell_that_saves_does_not_choose(self) -> None:
         self.pi("s1", self.app, entry(1, "user", "alpha"))
         self.pi("s2", self.other, entry(2, "user", "beta"))
-        self.run_in(self.home, "direnv", "exec", str(self.acme), sys.executable, str(RECALL), "save")
+        self.run_in(self.home, "direnv", "exec", str(self.acme), str(RECALL), "save")
         self.assertEqual(self.on_server(), ["alpha"])
         self.assertFalse((self.home / ".local/state/recall/acme.sqlite").exists())
 
