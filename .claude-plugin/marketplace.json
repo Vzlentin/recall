@@ -1,0 +1,12 @@
+{
+	"name": "recall",
+	"description": "The Claude Code hook of recall",
+	"owner": { "name": "Vzlentin" },
+	"plugins": [
+		{
+			"name": "recall",
+			"source": "./hooks/claude",
+			"description": "Saves the sessions in recall each time Claude stops"
+		}
+	]
+}

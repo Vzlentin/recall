@@ -22,7 +22,7 @@ recall save
 | Agent | Event | Hook |
 |---|---|---|
 | Pi | `agent_settled` | `~/.pi/agent/extensions/recall.ts`, a link |
-| Claude Code | `Stop`, `SessionEnd` | `~/.claude/skills/recall`, a link to a plugin |
+| Claude Code | `Stop`, `SessionEnd` | a plugin, `recall@recall`, from this repo on GitHub |
 | Antigravity | `Stop` | a plugin, which `agy` copies |
 
 Run it again after you install another agent, and restart the agents that are open. It needs Python 3.11, and [direnv](https://direnv.net) to send sessions to a server.
@@ -45,7 +45,9 @@ The databases and `later.log`, with the errors of the last save that a hook star
 To remove the hooks:
 
 ```sh
-rm ~/.pi/agent/extensions/recall.ts ~/.claude/skills/recall
+rm ~/.pi/agent/extensions/recall.ts
+claude plugin uninstall recall@recall
+claude plugin marketplace remove recall
 agy plugin uninstall recall
 ```
 

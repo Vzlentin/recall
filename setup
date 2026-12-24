@@ -21,10 +21,9 @@ if [ -d "$HOME/.pi/agent" ]; then
     ln -sfn "$here/hooks/pi.ts" "$HOME/.pi/agent/extensions/recall.ts"
     echo "added the hook to Pi"
 fi
-if [ -d "$HOME/.claude" ]; then
-    mkdir -p "$HOME/.claude/skills"
-    ln -sfn "$here/hooks/claude" "$HOME/.claude/skills/recall"
-    echo "added the hook to Claude Code"
+if command -v claude >/dev/null; then
+    # Claude Code writes the source in settings.json, which can be shared between machines, so no local path
+    claude plugin install recall --marketplace Vzlentin/recall
 fi
 if command -v agy >/dev/null; then
     agy plugin install "$here/hooks/agy"
