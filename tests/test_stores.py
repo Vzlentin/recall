@@ -5,6 +5,7 @@ Two homes stand for two machines, and a fake ssh runs the command in the home of
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -109,12 +110,22 @@ class Stores(unittest.TestCase):
         self.assertEqual(self.on_server(), ["beta", "gamma"])
         self.assertEqual(self.in_acme(), ["alpha"])
 
-    def test_the_shell_that_saves_does_not_choose(self) -> None:
+    def test_a_shell_in_a_client_folder_does_not_choose_for_the_others(self) -> None:
         self.pi("s1", self.app, entry(1, "user", "alpha"))
         self.pi("s2", self.other, entry(2, "user", "beta"))
         self.run_in(self.home, "direnv", "exec", str(self.acme), str(RECALL), "save")
         self.assertEqual(self.on_server(), ["alpha"])
         self.assertFalse((self.home / ".local/state/recall/acme.sqlite").exists())
+
+    def test_an_exported_store_counts_for_the_folders_without_their_own(self) -> None:
+        self.pi("s1", self.app, entry(1, "user", "alpha"))
+        self.pi("s2", self.acme, entry(2, "user", "beta"))
+        for direnv in (["direnv", "exec", str(self.acme)], []):
+            self.run_in(self.home, "env", "RECALL_STORE=local:notes", *direnv, str(RECALL), "save")
+            notes = self.run_in(self.home, "env", "RECALL_STORE=local:notes", str(RECALL), "sql", TEXTS)
+            self.assertEqual(notes.splitlines()[1:], ["alpha"])
+            self.assertEqual(self.in_acme(), ["beta"])
+        self.assertFalse((self.home / "asked").exists())
 
     def test_a_deleted_client_folder_stays(self) -> None:
         self.pi("s1", self.acme / "gone/deep", entry(1, "user", "alpha"))
@@ -125,6 +136,15 @@ class Stores(unittest.TestCase):
         self.pi("s1", self.acme, entry(1, "user", "alpha"))
         self.pi("s2", None, entry(2, "user", "beta"))
         self.assertEqual(self.on_server(), [])
+
+    def test_without_direnv_only_the_folders_with_an_envrc_stay(self) -> None:
+        self.pi("s1", self.acme / "api", entry(1, "user", "alpha"))
+        self.pi("s2", self.app, entry(2, "user", "beta"))
+        for name in ("sh", "env"):
+            (self.home / "bin" / name).symlink_to(str(shutil.which(name)))
+        self.run_in(self.home, "env", f"PATH={self.home}/bin", str(RECALL), "save")
+        self.assertEqual(self.run_in(self.server, str(RECALL), "sql", "--here", TEXTS).splitlines()[1:], ["beta"])
+        self.assertIn("alpha", self.recall("sql", "--here", TEXTS))
 
     def test_without_a_default_nothing_leaves(self) -> None:
         self.default.unlink()

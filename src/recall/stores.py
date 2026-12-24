@@ -5,8 +5,9 @@ A store is one of:
   local:NAME   NAME.sqlite on this machine
   HOST         the local store of another machine, over SSH
 
-RECALL_STORE names the store of a folder, usually from an .envrc. The other folders use the store in
-~/.config/recall/store. Without that file they use local, so nothing leaves.
+RECALL_STORE names the store. The .envrc of a folder can set it for that folder, an exported one counts for the
+other folders. Without it they use the store in ~/.config/recall/store. Without that file they use local, so
+nothing leaves.
 """
 
 import functools
@@ -90,30 +91,35 @@ def is_local(store: str) -> bool:
 
 @functools.cache
 def default_store() -> str:
+    """The store of the folders without their own."""
+    if exported := os.environ.get("RECALL_STORE"):
+        # direnv exported it for one folder, and only direnv can tell what was there before
+        return LOCAL if "DIRENV_DIFF" in os.environ else checked(exported, "RECALL_STORE")
+    return configured_store()
+
+
+def configured_store() -> str:
     return checked(CONFIG.read_text().strip(), str(CONFIG)) if CONFIG.exists() else LOCAL
 
 
 @functools.cache
 def store_of(folder: str) -> str:
-    """The store that the .envrc of the folder names. When direnv cannot tell, the session stays here."""
-    if not shutil.which("direnv"):
-        if is_local(default_store()):
-            return default_store()
-        sys.exit("recall: direnv is missing, so nobody knows which folders must stay on this machine")
+    """The store that the .envrc of the folder names. An .envrc that cannot be read keeps the session here."""
     # the folder of an old session is often gone, its parents still hold the .envrc
     path = Path(folder)
     while not path.is_dir() and path != path.parent:
         path = path.parent
-    # the .envrc decides, not the shell that happens to run this
-    env = {name: value for name, value in os.environ.items() if name != "RECALL_STORE"}
+    if not shutil.which("direnv"):
+        return LOCAL if any((parent / ".envrc").exists() for parent in (path, *path.parents)) else default_store()
+    # direnv first undoes the .envrc of the shell that runs this, so what is left was exported for all folders
     command = ["direnv", "exec", str(path), "sh", "-c", 'printf %s "$RECALL_STORE"']
     try:
-        done = subprocess.run(command, check=False, env=env, cwd="/", capture_output=True, text=True, timeout=30)
+        done = subprocess.run(command, check=False, cwd="/", capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:
         return LOCAL
     if done.returncode:
         return LOCAL
-    return checked(done.stdout, f"the .envrc of {path}") if done.stdout else default_store()
+    return checked(done.stdout, f"RECALL_STORE in {path}") if done.stdout else configured_store()
 
 
 def store_of_all(folders: list[str]) -> str:

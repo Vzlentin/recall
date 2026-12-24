@@ -2,7 +2,7 @@
 
 Bitter lesson pilled agent memory.
 
-No summaries, no embeddings, no model that decides what is worth remembering. `recall` keeps every raw line of your agent sessions and makes it searchable. The agent searches, reads and judges for itself, so the memory gets better when the models do.
+`recall` keeps every raw line of your agent sessions and makes it searchable. The agent searches, reads and judges for itself, so the memory gets better when the models do.
 
 ```text
 recall search WORDS         what you said comes first
@@ -27,8 +27,6 @@ agy plugin install https://github.com/Vzlentin/recall/tree/main/hooks/agy
 ```
 
 `recall save` indexes the sessions that you already have.
-
-[direnv](https://direnv.net) is optional. It lets a folder choose its store, see [Where sessions go](#where-sessions-go). If your store is a server and direnv is missing, `recall` refuses to save, because it cannot tell which folders must stay on your machine. The next save that works catches up.
 
 ## Update
 
@@ -81,12 +79,12 @@ recall where ~/work/acme     local:acme
 recall where ~               server
 ```
 
-`~/.config/recall/store` names the store for everything:
+`RECALL_STORE` names the store. Without it, `recall` uses the one in `~/.config/recall/store`:
 
 - `server`, an SSH host. Sessions go there with their tool output, and it needs `recall` too.
-- `local`, this machine. This is also what you get without the file.
+- `local`, this machine. This is also what you get without either.
 
-An `.envrc` keeps a folder home, with [direnv](https://direnv.net):
+Export it in your shell profile to choose for all folders. To choose for one folder and everything in it, set it in an `.envrc` there, with [direnv](https://direnv.net):
 
 ```sh
 export RECALL_STORE=local:acme
@@ -94,7 +92,8 @@ export RECALL_STORE=local:acme
 
 - Only the folder counts. If you talk about acme in another folder, that session goes to the server.
 - One folder that stays home keeps the whole session home, also when the session enters it late. The lines that were on the server are deleted there.
-- An unknown folder and a blocked `.envrc` stay home.
+- A save covers the sessions of all folders, and it looks up the `.envrc` of each one. An exported `RECALL_STORE` counts for all folders without their own, so do not set it for one project with another tool.
+- An unknown folder stays home. So does a folder with an `.envrc` that is blocked, or that cannot be read because direnv is missing.
 - direnv only reads the nearest `.envrc`. One that is deeper needs `source_up`, or its folder goes to the server.
 - When the server is away, the next save sends what it missed.
 
