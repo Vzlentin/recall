@@ -2,4 +2,4 @@
 - There is one store at a time: `RECALL_STORE`, else `config.toml`, else the default. Do not add rules that choose or move sessions by folder, client or `.envrc`. The user sets the variable where he wants another store.
 - `recall` stores raw lines only. No summaries, no categories, no model calls.
 - `recall` knows agents, not multiplexers. A hook only runs `recall save --later` with the log of its session.
-- Run `./check` after each change.
+- Run `uv run pre-commit run --all-files` after each change. In a new clone, run `uv run pre-commit install` first.

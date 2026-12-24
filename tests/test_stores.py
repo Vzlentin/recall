@@ -65,6 +65,7 @@ class Stores(unittest.TestCase):
         self.log(".config/recall/config.toml", 'store = "~/config.sqlite"')
         self.assertEqual(self.recall("where").strip(), f"{self.home}/config.sqlite")
         self.assertEqual(self.recall("where", store="~/env.sqlite").strip(), f"{self.home}/env.sqlite")
+        self.assertEqual(self.recall("where", store="server:").strip(), "server:")
 
     def test_a_hook_saves_its_own_session_in_the_store_of_its_environment(self) -> None:
         one, two = self.pi("s1", entry(1, "user", "alpha")), self.pi("s2", entry(2, "user", "beta"))

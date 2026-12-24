@@ -100,8 +100,7 @@ Add its parser to `src/recall/formats.py`: where its files are, the folders of a
 
 ## Test
 
-The tests need [uv](https://docs.astral.sh/uv/).
-
 ```sh
-./check
+uv run pre-commit install          # once per clone, then each commit runs the checks
+uv run pre-commit run --all-files
 ```

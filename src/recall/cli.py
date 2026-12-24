@@ -73,7 +73,8 @@ def run_take(args: argparse.Namespace) -> None:
 
 
 def run_where(args: argparse.Namespace) -> None:
-    print(":".join(filter(None, stores.current())))
+    host, path = stores.current()
+    print(f"{host}:{path}" if host else path)
 
 
 def match(words: list[str], joiner: str) -> str:
