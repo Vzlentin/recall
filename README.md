@@ -1,7 +1,5 @@
 # recall
 
-Bitter lesson pilled agent memory.
-
 `recall` installs a hook in your agent that logs each turn into a FTS5 SQLite db for every session. 
 
 ## CLI
