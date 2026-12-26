@@ -2,7 +2,9 @@
 
 Bitter lesson pilled agent memory.
 
-`recall` keeps every raw line of your agent sessions and makes it searchable. The agent searches, reads and judges for itself, so the memory gets better when the models do.
+`recall` installs a hook in your agent that logs each turn into a FTS5 SQLite db for every session. 
+
+## CLI
 
 ```text
 recall search WORDS         what you said comes first
