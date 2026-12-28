@@ -4,8 +4,18 @@
 	"private": true,
 	"description": "Saves the session in recall each time Pi stops",
 	"license": "MIT",
-	"keywords": ["pi-package"],
+	"type": "module",
+	"keywords": ["pi-package", "pi-roam-plugin"],
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-roam": { "optional": true }
+	},
 	"pi": {
 		"extensions": ["./hooks/pi.ts"]
+	},
+	"chord": {
+		"plugins": ["hooks/roam"]
 	}
 }

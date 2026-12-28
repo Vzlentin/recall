@@ -24,6 +24,7 @@ Then add the hook to each agent that you use, and restart it:
 claude plugin install recall --marketplace Vzlentin/recall
 pi install https://github.com/Vzlentin/recall
 agy plugin install https://github.com/Vzlentin/recall/tree/main/hooks/agy
+pi-roam plugin install git:github.com/Vzlentin/recall
 ```
 
 `recall save` indexes the sessions that you already have.
@@ -51,7 +52,7 @@ To go back to the released one, run `uv tool install --force git+https://github.
 turn ends -> hook -> recall save --later -> new lines of the session log -> SQLite + FTS5
 ```
 
-1. Agents already write each session to a JSONL log. `recall` only reads those logs.
+1. Agents already write each session to a log: JSONL, or a SQLite file in Pi Roam. `recall` only reads those logs.
 2. After each turn, the hook of the agent runs `recall save --later` with the log of its session. That returns at once and saves in the background a second later.
 3. A cursor for each log remembers how far it was read, so a save only parses what is new. If a save fails, the next one of that session catches up. `recall save` does it for all logs.
 4. A small parser for each agent turns the new entries into rows: time, project, session, line, text, and who said it (`user`, `agent`, `tool`, or `unsure`).
@@ -67,6 +68,7 @@ claude plugin uninstall recall@recall
 claude plugin marketplace remove recall
 pi remove https://github.com/Vzlentin/recall
 agy plugin uninstall recall
+pi-roam plugin remove git:github.com/Vzlentin/recall
 uv tool uninstall recall
 ```
 

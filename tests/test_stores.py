@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,12 @@ def entry(number: int, role: str, text: str) -> str:
 def said(uid: str, text: str) -> str:
     message = {"role": "user", "content": text}
     return json.dumps({"type": "user", "uuid": uid, "timestamp": "2026", "cwd": "/app", "message": message})
+
+
+def roam_entry(conversation: int, role: str, *parts: str, **data: object) -> dict:
+    content = [{"type": "text", "text": part} for part in parts]
+    message = {"role": role, "content": content, "timestamp": 1767225600000}
+    return {"conversationId": conversation, "model": [message], "data": data}
 
 
 class Stores(unittest.TestCase):
@@ -90,6 +97,58 @@ class Stores(unittest.TestCase):
         event = {"transcriptPath": f"{self.home}/{folder}/transcript.jsonl"}
         self.recall("save", "-", stdin=json.dumps(event))
         self.assertEqual(self.texts(), ["alpha"])
+
+    def roam(self, session: str, *entries: dict) -> Path:
+        pis = "Library/Application Support/Pi/pis" if sys.platform == "darwin" else ".local/share/pi/pis"
+        pi = self.home / pis / "default"
+        path = pi / f"workers/{session}/store.sqlite"
+        for folder in (path.parent, pi / "server"):
+            folder.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(pi / "server/store.sqlite") as db:
+            db.execute(
+                'create table if not exists "pi.sessions.store:pi.sessions.agents" (session text, location text)'
+            )
+            location = json.dumps({"folder": "/app"})
+            db.execute('insert into "pi.sessions.store:pi.sessions.agents" values (?, ?)', (session, location))
+        path.unlink(missing_ok=True)
+        with sqlite3.connect(path) as db:
+            db.execute('create table "pi.harness.durable:entries" (id integer primary key, record text)')
+            for number, record in enumerate(entries, 1):
+                raw = json.dumps({**record, "id": number})
+                db.execute('insert into "pi.harness.durable:entries" values (?, ?)', (number, raw))
+        return path
+
+    def test_roam_says_who_wrote_an_input_and_keeps_subagents_apart(self) -> None:
+        person, agent = {"kind": "person", "name": "Ann"}, {"kind": "conversation", "name": "main"}
+        log = self.roam(
+            "r1",
+            roam_entry(1, "user", "<sender/>", "alpha @a.txt", "<mention>", author=person, mentions=[{"blocks": 1}]),
+            roam_entry(1, "user", "<sender/>", "<chat/>", "beta", author=person, chat={"messages": 1}),
+            roam_entry(1, "assistant", "gamma"),
+            roam_entry(7, "user", "<sender/>", "delta", author=agent),
+            roam_entry(1, "user", "a summary"),
+        )
+        self.recall("save", str(log))
+        rows = self.recall("sql", "select who, project, session, text from lines order by line").splitlines()[1:]
+        expected = [
+            ("user", "/app", "r1", "alpha @a.txt"),
+            ("user", "/app", "r1", "beta"),
+            ("agent", "/app", "r1", "gamma"),
+            ("agent", "/app", "7@r1", "delta"),
+            ("agent", "/app", "r1", "a summary"),
+        ]
+        self.assertEqual([tuple(row.split("\t")) for row in rows], expected)
+
+    def test_a_roam_store_that_grows_or_loses_its_end_gives_each_line_once(self) -> None:
+        alpha, beta, gamma = (roam_entry(1, "assistant", text) for text in ("alpha", "beta", "gamma"))
+        self.roam("r1", alpha)
+        self.recall("save")
+        self.roam("r1", alpha, beta, beta)
+        self.recall("save")
+        self.assertEqual(self.texts(), ["alpha", "beta", "beta"])
+        self.roam("r1", alpha, {**gamma, "model": [{**gamma["model"][0], "timestamp": 1767225601000}]})
+        self.recall("save")
+        self.assertEqual(self.texts(), ["alpha", "beta", "beta", "gamma"])
 
     def test_a_store_on_another_machine(self) -> None:
         self.pi("s1", entry(1, "user", "zebra it's"))

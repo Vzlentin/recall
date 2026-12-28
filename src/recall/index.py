@@ -78,6 +78,24 @@ def read_fresh(path: Path, cursor: Cursor) -> Fresh | None:
     return Fresh(entries, end, number, hashlib.sha256(head[:end]).hexdigest())
 
 
+def read_fresh_rows(path: Path, cursor: Cursor, query: str) -> Fresh | None:
+    """The same for a SQLite log. Its ids only grow, so the last one is the offset and the line."""
+    db = stores.open_to_read(path)
+    try:
+        if cursor.offset and db.execute(query, (cursor.offset - 1,)).fetchone() is None:
+            return None
+        entries = [(number, json.loads(raw)) for number, raw in db.execute(query, (cursor.offset,))]
+    finally:
+        db.close()
+    end = entries[-1][0] if entries else cursor.offset
+    return Fresh(entries, end, end, cursor.head)
+
+
+def read_log(agent: str, path: Path, cursor: Cursor) -> Fresh | None:
+    query = FORMATS[agent].query
+    return read_fresh_rows(path, cursor, query) if query else read_fresh(path, cursor)
+
+
 def lines_of(agent: str, session: str, cursor: Cursor, fresh: Fresh) -> tuple[list[stores.Line], bool]:
     """The lines to keep, and whether the first prompt was seen."""
     project, opened, lines = cursor.project, cursor.opened, []
@@ -91,17 +109,18 @@ def lines_of(agent: str, session: str, cursor: Cursor, fresh: Fresh) -> tuple[li
                 # Agents start other agents with long orders. A person seldom opens with one.
                 who = "unsure"
             opened = opened or who in ("user", "unsure")
-            lines.append(stores.Line(row.uid, row.time, MACHINE, agent, project, session, number, who, text))
+            own = f"{row.subagent}@{session}" if row.subagent else session
+            lines.append(stores.Line(row.uid, row.time, MACHINE, agent, project, own, number, who, text))
     return lines, opened
 
 
 def save(db: sqlite3.Connection, store: stores.Store, agent: str, path: Path) -> int:
     """Add what the log gained to the store. Return how many lines that was."""
     cursor = load_cursor(db, path)
-    fresh = read_fresh(path, cursor)
+    fresh = read_log(agent, path, cursor)
     if fresh is None:
         cursor = Cursor()
-        fresh = read_fresh(path, cursor)
+        fresh = read_log(agent, path, cursor)
     if fresh is None or fresh.offset == cursor.offset:
         return 0
     if not cursor.project:

@@ -1,4 +1,4 @@
-"""How each agent writes its sessions. One small parser per agent: a JSON line in, rows out.
+"""How each agent writes its sessions. One small parser per agent: a JSON entry in, rows out.
 
 A row is (uid, time, who, text). `who` is:
   user    a person typed it
@@ -8,21 +8,30 @@ A row is (uid, time, who, text). `who` is:
 """
 
 import json
+import os
 import re
 import sqlite3
+import sys
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
 
 HOME = Path.home()
 AGY = HOME / ".gemini/antigravity-cli"
+ROAM = (
+    HOME / "Library/Application Support/Pi/pis"
+    if sys.platform == "darwin"
+    else Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "pi/pis"
+)
 
 SKILL = re.compile(r'<skill name="([^"]+)".*?</skill>', re.DOTALL)
 FILE = re.compile(r'<file name="([^"]+)">.*?</file>', re.DOTALL)
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 FROM_AGENT = re.compile(r"\s*(<hc from=|<agent-message|\[Subagent|<task-notification|<file name=\"[^\"]*/artifacts/)")
+ROAM_MAIN = "1"  # the conversation of the main agent
 HEADLESS_DIR = re.compile(r"^/private/|^/tmp/|/\.worktrees/harness-")
 
 
@@ -31,6 +40,7 @@ class Row(NamedTuple):
     time: str
     who: str
     text: str
+    subagent: str = ""  # its id, when its lines are in the log of the main agent
 
 
 class Format(NamedTuple):
@@ -38,6 +48,7 @@ class Format(NamedTuple):
     session: Callable[[Path], str]
     folders: Callable[[Path, list[dict]], list[str]]
     rows: Callable[[dict, str, str], Iterator[Row]]
+    query: str = ""  # for a log that is a SQLite file: the id and the JSON of each entry after an id
 
 
 def typed(text: str) -> str:
@@ -151,10 +162,67 @@ def agy_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
         yield Row(uid, time, "tool", text)
 
 
+def roam_session(path: Path) -> str:
+    return path.parent.name
+
+
+def roam_folders(path: Path, entries: list[dict]) -> list[str]:
+    """The server of Pi Roam keeps the folder of each session in its own store."""
+    query = """select location ->> 'folder' from "pi.sessions.store:pi.sessions.agents" where session = ?"""
+    try:
+        db = sqlite3.connect(f"{(path.parents[2] / 'server/store.sqlite').as_uri()}?mode=ro", uri=True)
+        row = db.execute(query, (roam_session(path),)).fetchone()
+        db.close()
+    except sqlite3.Error:
+        return []
+    return [row[0]] if row and row[0] else []
+
+
+def iso(milliseconds: int | None) -> str:
+    if milliseconds is None:
+        return ""
+    return datetime.fromtimestamp(milliseconds / 1000, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def roam_said(entry: dict, content: object) -> object:
+    """An input has the sender first, then maybe a chat, what the sender said, and the text of each mention."""
+    data = entry.get("data")
+    if not isinstance(data, dict) or "author" not in data or not isinstance(content, list):
+        return content
+    mentioned = sum(mention["blocks"] for mention in data.get("mentions") or [])
+    return content[2 if data.get("chat") else 1 : len(content) - mentioned]
+
+
+def roam_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
+    data, conversation = entry.get("data"), str(entry.get("conversationId"))
+    author = data.get("author") if isinstance(data, dict) else None
+    person = isinstance(author, dict) and author.get("kind") == "person"
+    subagent = "" if conversation == ROAM_MAIN else conversation
+    for part, message in enumerate(entry.get("model") or []):
+        time = iso(message.get("timestamp"))
+        uid = f"{session}/{entry.get('id')}.{part}@{time}"
+        role, content = message.get("role"), message.get("content")
+        if role == "user":
+            text = blocks(roam_said(entry, content), "text", "text")
+            yield Row(uid, time, "user" if person else "agent", typed(text), subagent)
+        elif role == "assistant":
+            yield Row(uid, time, "agent", blocks(content, "text", "text"), subagent)
+            yield Row(uid + "#call", time, "tool", calls(content, "toolCall", "arguments"), subagent)
+        elif role == "toolResult":
+            yield Row(uid, time, "tool", blocks(content, "text", "text"), subagent)
+
+
 FORMATS = {
     "pi": Format(str(HOME / ".pi/agent/sessions/**/*.jsonl"), pi_session, cwds, pi_rows),
     "claude": Format(str(HOME / ".claude/projects/**/*.jsonl"), lambda path: path.stem, cwds, claude_rows),
     "agy": Format(
         str(AGY / "brain/*/.system_generated/logs/transcript_full.jsonl"), agy_session, agy_folders, agy_rows
+    ),
+    "roam": Format(
+        str(ROAM / "*/workers/*/store.sqlite"),
+        roam_session,
+        roam_folders,
+        roam_rows,
+        'select id, record from "pi.harness.durable:entries" where id > ? order by id',
     ),
 }

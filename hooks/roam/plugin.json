@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "vzlentin.recall",
+	"version": "0.1.0",
+	"title": "recall",
+	"description": "Saves the session in recall each time an agent stops.",
+	"icon": "history",
+	"requires": ["pi.harness"]
+}
