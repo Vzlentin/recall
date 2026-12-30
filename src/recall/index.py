@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from recall import stores
-from recall.formats import FORMATS
+from recall.formats import FORMATS, Format
 
 CURSORS = stores.STATE / "cursors.db"
 MACHINE = platform.node().split(".")[0]
@@ -78,13 +78,13 @@ def read_fresh(path: Path, cursor: Cursor) -> Fresh | None:
     return Fresh(entries, end, number, hashlib.sha256(head[:end]).hexdigest())
 
 
-def read_fresh_rows(path: Path, cursor: Cursor, query: str) -> Fresh | None:
+def read_fresh_rows(form: Format, path: Path, cursor: Cursor) -> Fresh | None:
     """The same for a SQLite log. Its ids only grow, so the last one is the offset and the line."""
-    db = stores.open_to_read(path)
+    db, values = stores.open_to_read(form.file(path)), {"session": form.session(path), "after": cursor.offset}
     try:
-        if cursor.offset and db.execute(query, (cursor.offset - 1,)).fetchone() is None:
+        if cursor.offset and db.execute(form.query, {**values, "after": cursor.offset - 1}).fetchone() is None:
             return None
-        entries = [(number, json.loads(raw)) for number, raw in db.execute(query, (cursor.offset,))]
+        entries = [(number, json.loads(raw)) for number, raw in db.execute(form.query, values)]
     finally:
         db.close()
     end = entries[-1][0] if entries else cursor.offset
@@ -92,8 +92,8 @@ def read_fresh_rows(path: Path, cursor: Cursor, query: str) -> Fresh | None:
 
 
 def read_log(agent: str, path: Path, cursor: Cursor) -> Fresh | None:
-    query = FORMATS[agent].query
-    return read_fresh_rows(path, cursor, query) if query else read_fresh(path, cursor)
+    form = FORMATS[agent]
+    return read_fresh_rows(form, path, cursor) if form.query else read_fresh(path, cursor)
 
 
 def lines_of(agent: str, session: str, cursor: Cursor, fresh: Fresh) -> tuple[list[stores.Line], bool]:
@@ -134,13 +134,26 @@ def save(db: sqlite3.Connection, store: stores.Store, agent: str, path: Path) ->
 
 def agent_of(path: Path) -> str:
     for agent, form in FORMATS.items():
-        if fnmatch.fnmatchcase(str(path), form.pattern):
+        if fnmatch.fnmatchcase(str(form.file(path)), form.pattern):
             return agent
     sys.exit(f"recall: {path} is not the log of an agent that recall knows")
 
 
 def logs_of(agent: str) -> list[Path]:
-    return [Path(path) for path in sorted(glob.glob(FORMATS[agent].pattern, recursive=True, include_hidden=True))]
+    form = FORMATS[agent]
+    files = [Path(path) for path in sorted(glob.glob(form.pattern, recursive=True, include_hidden=True))]
+    return [log for file in files for log in sessions_in(file, form.sessions)] if form.sessions else files
+
+
+def sessions_in(file: Path, query: str) -> list[Path]:
+    try:
+        db = stores.open_to_read(file)
+        logs = [file / name for (name,) in db.execute(query)]
+        db.close()
+    except sqlite3.Error as error:  # one bad file must not block the others
+        print(f"recall: skipped {file}: {error!r}", file=sys.stderr)
+        return []
+    return logs
 
 
 def save_logs(logs: list[tuple[str, Path]]) -> bool:

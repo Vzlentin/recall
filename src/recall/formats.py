@@ -20,11 +20,8 @@ from urllib.parse import unquote
 
 HOME = Path.home()
 AGY = HOME / ".gemini/antigravity-cli"
-ROAM = (
-    HOME / "Library/Application Support/Pi/pis"
-    if sys.platform == "darwin"
-    else Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "pi/pis"
-)
+DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+ROAM = HOME / "Library/Application Support/Pi/pis" if sys.platform == "darwin" else DATA / "pi/pis"
 
 SKILL = re.compile(r'<skill name="([^"]+)".*?</skill>', re.DOTALL)
 FILE = re.compile(r'<file name="([^"]+)">.*?</file>', re.DOTALL)
@@ -48,7 +45,11 @@ class Format(NamedTuple):
     session: Callable[[Path], str]
     folders: Callable[[Path, list[dict]], list[str]]
     rows: Callable[[dict, str, str], Iterator[Row]]
-    query: str = ""  # for a log that is a SQLite file: the id and the JSON of each entry after an id
+    query: str = ""  # for a log in a SQLite file: the id and the JSON of each entry of :session after the id :after
+    sessions: str = ""  # for a SQLite file with many sessions: the query of their ids. Each one is a log, FILE/ID
+
+    def file(self, log: Path) -> Path:
+        return log.parent if self.sessions else log
 
 
 def typed(text: str) -> str:
@@ -108,6 +109,8 @@ def pi_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
 def claude_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
     kind, message = entry.get("type"), entry.get("message")
     if kind not in ("user", "assistant") or not isinstance(message, dict):
+        return
+    if entry.get("entrypoint") == "opencode":  # OpenCode runs Claude Code as a model, and has the session itself
         return
     uid, time, content = str(entry.get("uuid")), str(entry.get("timestamp") or ""), message.get("content")
     text = blocks(content, "text", "text")
@@ -212,6 +215,56 @@ def roam_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
             yield Row(uid, time, "tool", blocks(content, "text", "text"), subagent)
 
 
+def opencode_folders(path: Path, entries: list[dict]) -> list[str]:
+    db = sqlite3.connect(f"{path.parent.as_uri()}?mode=ro", uri=True)
+    row = db.execute("select directory from session_v2 where id = ?", (path.name,)).fetchone()
+    db.close()
+    return [row[0]] if row else []
+
+
+def opencode_result(part: dict) -> str:
+    state = part.get("state") or {}
+    error = (state.get("error") or {}).get("message") or ""
+    return "\n".join(text for text in (blocks(state.get("content"), "text", "text"), error) if text)
+
+
+def opencode_rows(entry: dict, session: str, project: str) -> Iterator[Row]:
+    kind, data, parts = entry["type"], entry["data"], entry["parts"]
+    uid, time, text = entry["id"], iso(entry["time"]), str(data.get("text") or "")
+    if kind == "user":
+        yield Row(uid, time, "agent" if entry["parent"] or FROM_AGENT.match(text) else "user", typed(text))
+    elif kind == "synthetic":
+        yield Row(uid, time, "agent", text)
+    elif kind == "compaction":
+        yield Row(uid, time, "agent", str(data.get("summary") or ""))
+    elif kind == "shell":
+        yield Row(uid, time, "tool", f"{data.get('command')}\n{(data.get('output') or {}).get('output') or ''}")
+    elif kind == "assistant":
+        tools = [{**part, "input": (part.get("state") or {}).get("input")} for part in parts if part["type"] == "tool"]
+        yield Row(uid, time, "agent", blocks(parts, "text", "text"))
+        yield Row(uid + "#call", time, "tool", calls(tools, "tool", "input"))
+        yield Row(uid + "#result", time, "tool", "\n".join(filter(None, map(opencode_result, tools))))
+
+
+# OpenCode adds a message when it starts, and fills it. So the last message waits until it is complete.
+# A fork starts with copies of the messages of its first session. They are older than the fork, and left out.
+OPENCODE_ENTRIES = """
+select seq, json_object(
+  'id', id, 'type', type, 'time', time_created, 'data', json(data),
+  'parent', (select parent_id from session_v2 where id = :session),
+  'parts', (select json_group_array(json(data)) from (
+    select data from session_part where message_id = session_message.id order by ordinal
+  ))
+)
+from session_message where session_id = :session and seq > :after and (
+  seq < (select max(seq) from session_message where session_id = :session)
+  or case when type in ('assistant', 'shell') then data ->> '$.time.completed' is not null
+     else data ->> '$.status' is not 'running' end
+)
+and time_created >= (select iif(fork_session_id is null, 0, time_created) from session_v2 where id = :session)
+order by seq
+"""
+
 FORMATS = {
     "pi": Format(str(HOME / ".pi/agent/sessions/**/*.jsonl"), pi_session, cwds, pi_rows),
     "claude": Format(str(HOME / ".claude/projects/**/*.jsonl"), lambda path: path.stem, cwds, claude_rows),
@@ -223,6 +276,14 @@ FORMATS = {
         roam_session,
         roam_folders,
         roam_rows,
-        'select id, record from "pi.harness.durable:entries" where id > ? order by id',
+        'select id, record from "pi.harness.durable:entries" where id > :after order by id',
+    ),
+    "opencode": Format(
+        str(DATA / "opencode/opencode.db"),
+        lambda path: path.name,
+        opencode_folders,
+        opencode_rows,
+        OPENCODE_ENTRIES,
+        "select id from session_v2 order by id",
     ),
 }

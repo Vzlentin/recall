@@ -33,7 +33,9 @@ SSH = [
     "ControlPersist=10m",
 ]
 REMOTE_RECALL = "~/.local/bin/recall"
-OWN_SESSION = os.environ.get("PI_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+OWN_SESSION = next(
+    filter(None, map(os.environ.get, ("PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID"))), ""
+)
 
 SCHEMA = """
 create table if not exists lines (

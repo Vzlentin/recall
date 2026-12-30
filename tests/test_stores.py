@@ -32,6 +32,10 @@ def roam_entry(conversation: int, role: str, *parts: str, **data: object) -> dic
     return {"conversationId": conversation, "model": [message], "data": data}
 
 
+def opencode_message(kind: str, *parts: dict, done: bool = True, **data: object) -> tuple[str, dict, tuple[dict, ...]]:
+    return kind, {**data, "time": {"completed": 1767225600000} if done else {}}, parts
+
+
 class Stores(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -149,6 +153,95 @@ class Stores(unittest.TestCase):
         self.roam("r1", alpha, {**gamma, "model": [{**gamma["model"][0], "timestamp": 1767225601000}]})
         self.recall("save")
         self.assertEqual(self.texts(), ["alpha", "beta", "beta", "gamma"])
+
+    def opencode(
+        self,
+        session: str,
+        *messages: tuple[str, dict, tuple[dict, ...]],
+        parent: str | None = None,
+        fork: str | None = None,
+        copied: int = 0,
+    ) -> Path:
+        file = self.home / ".local/share/opencode/opencode.db"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(file) as db:
+            db.executescript("""
+                create table if not exists session_v2 (
+                  id text primary key, parent_id text, directory text, fork_session_id text, time_created integer
+                );
+                create table if not exists session_message (id text, session_id text, type text, seq, time_created, data);
+                create table if not exists session_part (message_id text, ordinal integer, data text);
+            """)
+            db.execute("insert or replace into session_v2 values (?, ?, '/app', ?, 1000)", (session, parent, fork))
+            db.execute("delete from session_part where message_id like ?", (f"{session}.%",))
+            db.execute("delete from session_message where session_id = ?", (session,))
+            for seq, (kind, data, parts) in enumerate(messages, 1):
+                message = (f"{session}.{seq}", session, kind, seq, 999 if seq <= copied else 1000, json.dumps(data))
+                db.execute("insert into session_message values (?, ?, ?, ?, ?, ?)", message)
+                for ordinal, part in enumerate(parts):
+                    db.execute("insert into session_part values (?, ?, ?)", (message[0], ordinal, json.dumps(part)))
+        return file / session
+
+    def test_opencode_says_who_wrote_each_line(self) -> None:
+        state = {"status": "completed", "input": {"path": "a"}, "content": [{"type": "text", "text": "delta"}]}
+        failed = {"status": "error", "input": {}, "error": {"message": "epsilon"}}
+        answer = opencode_message(
+            "assistant",
+            {"type": "reasoning", "text": "hidden"},
+            {"type": "text", "text": "gamma"},
+            {"type": "tool", "name": "read", "state": state},
+            {"type": "tool", "name": "shell", "state": failed},
+        )
+        prompt = opencode_message("user", text="alpha <system-reminder>x</system-reminder>")
+        self.opencode("s1", prompt, answer, opencode_message("idle"))
+        self.opencode("s2", opencode_message("user", text="beta"), parent="s1")
+        self.recall("save")
+        query = "select who, project, session, line, text from lines order by session, id"
+        rows = [tuple(row.split("\t")) for row in self.recall("sql", query).splitlines()[1:]]
+        expected = [
+            ("user", "/app", "s1", "1", "alpha"),
+            ("agent", "/app", "s1", "2", "gamma"),
+            ("tool", "/app", "s1", "2", 'read {"path": "a"} shell {}'),
+            ("tool", "/app", "s1", "2", "delta epsilon"),
+            ("agent", "/app", "s2", "1", "beta"),
+        ]
+        self.assertEqual(rows, expected)
+
+    def test_an_opencode_hook_saves_its_session_and_waits_for_the_message_that_is_not_complete(self) -> None:
+        prompt = opencode_message("user", text="alpha")
+        half, whole = {"type": "text", "text": "be"}, {"type": "text", "text": "beta"}
+        self.opencode("s2", opencode_message("user", text="other"))
+        log = self.opencode("s1", prompt, opencode_message("assistant", half, done=False))
+        self.recall("save", str(log))
+        self.assertEqual(self.texts(), ["alpha"])
+        self.opencode("s1", prompt, opencode_message("assistant", whole))
+        self.recall("save", str(log))
+        self.assertEqual(self.texts(), ["alpha", "beta"])
+
+    def test_an_opencode_message_that_never_ended_does_not_block_the_next_ones(self) -> None:
+        dead = opencode_message("assistant", {"type": "text", "text": "alpha"}, done=False)
+        self.recall("save", str(self.opencode("s1", dead, opencode_message("user", text="beta"))))
+        self.assertEqual(self.texts(), ["alpha", "beta"])
+
+    def test_an_opencode_fork_does_not_repeat_the_lines_of_its_first_session(self) -> None:
+        alpha, beta = opencode_message("user", text="alpha"), opencode_message("user", text="beta")
+        self.opencode("s1", alpha)
+        self.opencode("s2", alpha, beta, fork="s1", copied=1)
+        self.recall("save")
+        self.assertEqual(self.texts(), ["alpha", "beta"])
+
+    def test_the_claude_code_log_of_an_opencode_session_is_left_out(self) -> None:
+        copy = json.dumps({**json.loads(said("u1", "alpha")), "entrypoint": "opencode"})
+        self.log(".claude/projects/x/c1.jsonl", copy)
+        self.log(".claude/projects/x/c2.jsonl", said("u2", "beta"))
+        self.recall("save")
+        self.assertEqual(self.texts(), ["beta"])
+
+    def test_an_opencode_file_that_recall_cannot_read_does_not_block_the_others(self) -> None:
+        self.log(".local/share/opencode/opencode.db", "not a database, but long enough to have a header" * 9)
+        self.pi("s1", entry(1, "user", "alpha"))
+        self.recall("save")
+        self.assertEqual(self.texts(), ["alpha"])
 
     def test_a_store_on_another_machine(self) -> None:
         self.pi("s1", entry(1, "user", "zebra it's"))

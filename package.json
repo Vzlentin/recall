@@ -2,10 +2,13 @@
 	"name": "recall",
 	"version": "0.1.0",
 	"private": true,
-	"description": "Saves the session in recall each time Pi stops",
+	"description": "Saves the session in recall each time an agent stops",
 	"license": "MIT",
 	"type": "module",
-	"keywords": ["pi-package", "pi-roam-plugin"],
+	"keywords": ["pi-package", "pi-roam-plugin", "opencode-plugin"],
+	"exports": {
+		"./server": "./hooks/opencode.ts"
+	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.12.0"
 	},
