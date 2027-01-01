@@ -134,10 +134,10 @@ def ask(store: Store, argv: list[str], stdin: str = "") -> str:
     command = f"env {shlex.join(names)} {REMOTE_RECALL} {shlex.join(argv)}"
     try:
         done = subprocess.run(
-            [*SSH, store.host, command], check=False, input=stdin, text=True, capture_output=True, timeout=120
+            [*SSH, store.host, command], check=False, input=stdin, text=True, stdout=subprocess.PIPE, timeout=120
         )
     except subprocess.TimeoutExpired:
         raise Away(f"{store.host} did not answer") from None
     if done.returncode:
-        raise Away(f"{store.host} failed: {done.stderr.strip()[-500:]}")
+        raise Away(f"{store.host} failed")
     return done.stdout.strip()

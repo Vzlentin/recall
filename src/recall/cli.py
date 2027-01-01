@@ -138,10 +138,15 @@ def show_sql(db: sqlite3.Connection, args: argparse.Namespace) -> list[str]:
     db.set_progress_handler(lambda: time.time() > stop, 10_000)
     cursor = db.execute(args.query)
     names = "\t".join(column[0] for column in cursor.description)
-    return [
-        names,
-        *("\t".join(" ".join(str(value).split())[:500] for value in row) for row in cursor.fetchmany(args.n)),
-    ]
+    rows = cursor.fetchmany(args.n)
+    if cursor.fetchone():
+        print(f"recall: only the first {args.n} rows, use -n for more", file=sys.stderr)
+    return [names, *("\t".join(cell(value) for value in row) for row in rows)]
+
+
+def cell(value: object) -> str:
+    text = " ".join(str(value).split())
+    return text if len(text) <= 500 else f"{text[:500]} … [{len(text) - 500} more characters]"
 
 
 def run_query(args: argparse.Namespace) -> None:
